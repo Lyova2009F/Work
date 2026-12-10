@@ -1,0 +1,363 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registered administrator account authorized to manage workers, leads, payments, and commission settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "passcodeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "passcodeHash", "createdAt"]
+    },
+    "CommissionSettings": {
+      "title": "CommissionSettings",
+      "description": "Global commission rate (default 20%) and currency configuration (AMD).",
+      "type": "object",
+      "properties": {
+        "defaultPercent": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["AMD"],
+          "maxLength": 10
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["defaultPercent", "currency", "updatedAt"]
+    },
+    "Worker": {
+      "title": "Worker",
+      "description": "Call-center / outreach worker profile managed by the administrator.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "codeHint": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "useDefaultPercent": {
+          "type": "boolean"
+        },
+        "customPercent": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "codeHint", "active", "useDefaultPercent", "customPercent", "createdAt", "updatedAt"]
+    },
+    "AccessGrant": {
+      "title": "AccessGrant",
+      "description": "Hashed personal worker access code mapping to a worker profile.",
+      "type": "object",
+      "properties": {
+        "workerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workerId", "workerName", "active", "createdAt", "updatedAt"]
+    },
+    "WorkerSession": {
+      "title": "WorkerSession",
+      "description": "Authenticated user session bound to a verified personal worker code.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "workerId", "workerName", "codeHash", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Address and organization entry logged by a worker with call outcome tag.",
+      "type": "object",
+      "properties": {
+        "workerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "organization": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "callStatus": {
+          "type": "string",
+          "enum": ["pending", "agreed", "refused"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "leadId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workerId", "workerName", "address", "organization", "callStatus", "notes", "leadId", "createdAt", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Agreed customer lead sent by a worker to the admin with optional contact details and admin payment status.",
+      "type": "object",
+      "properties": {
+        "workerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "callId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "organization": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "clientPhone": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "clientEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "contactPreference": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "clientQuestions": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "adminStatus": {
+          "type": "string",
+          "enum": ["new", "in_progress", "paid", "refused"]
+        },
+        "checkAmount": {
+          "type": "number"
+        },
+        "commissionPercent": {
+          "type": "number"
+        },
+        "workerEarning": {
+          "type": "number"
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workerId",
+        "workerName",
+        "callId",
+        "organization",
+        "address",
+        "clientPhone",
+        "clientEmail",
+        "contactPreference",
+        "clientQuestions",
+        "adminStatus",
+        "checkAmount",
+        "commissionPercent",
+        "workerEarning",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Direct message between administrator and a specific worker.",
+      "type": "object",
+      "properties": {
+        "workerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["admin", "worker"]
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "readByAdmin": {
+          "type": "boolean"
+        },
+        "readByWorker": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workerId", "senderRole", "senderName", "text", "readByAdmin", "readByWorker", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Administrator registry."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CommissionSettings" },
+      "description": "Global commission percentage and currency settings."
+    },
+    "/workers/{workerId}": {
+      "schema": { "$ref": "#/entities/Worker" },
+      "description": "Worker profiles and access code hints (admin only)."
+    },
+    "/accessGrants/{codeHash}": {
+      "schema": { "$ref": "#/entities/AccessGrant" },
+      "description": "Hashed personal code lookup table."
+    },
+    "/workerSessions/{userId}": {
+      "schema": { "$ref": "#/entities/WorkerSession" },
+      "description": "Signed-in user bindings to verified worker IDs."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "Addresses and organizations logged by workers with call status tags."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Customer leads sent by workers to administrator for closing and payment tracking."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time chat messages between admin and workers."
+    }
+  }
+}

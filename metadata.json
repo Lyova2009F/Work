@@ -1,0 +1,6 @@
+{
+  "name": "Рабочая CRM — Обзвон и заявки",
+  "description": "Система координации рабочих по обзвону организаций, передачи заявок администратору, учёта чеков в армянских драмах и встроенного чата.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

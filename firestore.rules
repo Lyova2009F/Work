@@ -1,0 +1,327 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Primitive Definitions
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'hwcov29@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasWorkerSession() {
+      return isSignedIn() && exists(/databases/$(database)/documents/workerSessions/$(request.auth.uid));
+    }
+
+    function currentWorkerId() {
+      return get(/databases/$(database)/documents/workerSessions/$(request.auth.uid)).data.workerId;
+    }
+
+    function isWorkerOwner(workerId) {
+      return hasWorkerSession()
+        && currentWorkerId() == workerId
+        && exists(/databases/$(database)/documents/workers/$(workerId))
+        && get(/databases/$(database)/documents/workers/$(workerId)).data.active == true;
+    }
+
+    // Validation Blueprints (Pillar 2)
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'passcodeHash', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'passcodeHash', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isValidCodeHash(data.passcodeHash)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommissionSettings(data) {
+      return data.keys().hasAll(['defaultPercent', 'currency', 'updatedAt'])
+        && data.keys().hasOnly(['defaultPercent', 'currency', 'updatedAt'])
+        && data.defaultPercent is number && data.defaultPercent >= 0 && data.defaultPercent <= 100
+        && data.currency == 'AMD'
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorker(data) {
+      return data.keys().hasAll(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.codeHint is string && data.codeHint.size() >= 2 && data.codeHint.size() <= 32
+        && data.active is bool
+        && data.useDefaultPercent is bool
+        && data.customPercent is number && data.customPercent >= 0 && data.customPercent <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessGrant(data) {
+      return data.keys().hasAll(['workerId', 'workerName', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['workerId', 'workerName', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.workerId)
+        && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 80
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkerSession(data) {
+      return data.keys().hasAll(['uid', 'workerId', 'workerName', 'codeHash', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'workerId', 'workerName', 'codeHash', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && isValidId(data.workerId)
+        && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 80
+        && isValidCodeHash(data.codeHash)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCallRecord(data) {
+      return data.keys().hasAll(['workerId', 'workerName', 'address', 'organization', 'callStatus', 'notes', 'leadId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['workerId', 'workerName', 'address', 'organization', 'callStatus', 'notes', 'leadId', 'createdAt', 'updatedAt'])
+        && isValidId(data.workerId)
+        && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 80
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 240
+        && data.organization is string && data.organization.size() >= 1 && data.organization.size() <= 160
+        && data.callStatus in ['pending', 'agreed', 'refused']
+        && data.notes is string && data.notes.size() <= 500
+        && data.leadId is string && data.leadId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll([
+          'workerId', 'workerName', 'callId', 'organization', 'address',
+          'clientPhone', 'clientEmail', 'contactPreference', 'clientQuestions',
+          'adminStatus', 'checkAmount', 'commissionPercent', 'workerEarning',
+          'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workerId', 'workerName', 'callId', 'organization', 'address',
+          'clientPhone', 'clientEmail', 'contactPreference', 'clientQuestions',
+          'adminStatus', 'checkAmount', 'commissionPercent', 'workerEarning',
+          'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.workerId)
+        && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 80
+        && data.callId is string && data.callId.size() <= 128
+        && data.organization is string && data.organization.size() <= 160
+        && data.address is string && data.address.size() <= 240
+        && data.clientPhone is string && data.clientPhone.size() <= 60
+        && data.clientEmail is string && data.clientEmail.size() <= 160
+        && data.contactPreference is string && data.contactPreference.size() <= 300
+        && data.clientQuestions is string && data.clientQuestions.size() <= 1000
+        && data.adminStatus in ['new', 'in_progress', 'paid', 'refused']
+        && data.checkAmount is number && data.checkAmount >= 0 && data.checkAmount <= 1000000000
+        && data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 100
+        && data.workerEarning is number && data.workerEarning >= 0 && data.workerEarning <= 1000000000
+        && data.adminNote is string && data.adminNote.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['workerId', 'senderRole', 'senderName', 'text', 'readByAdmin', 'readByWorker', 'createdAt'])
+        && data.keys().hasOnly(['workerId', 'senderRole', 'senderName', 'text', 'readByAdmin', 'readByWorker', 'createdAt'])
+        && isValidId(data.workerId)
+        && data.senderRole in ['admin', 'worker']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.readByAdmin is bool
+        && data.readByWorker is bool
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Admins
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && isValidAdminUser(incoming())
+        && incoming().uid == userId
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isBootstrappedAdmin() ||
+          incoming().passcodeHash == '9106f1ec4a2142f02273d7a820b6fd53c612fdfbdf8626c96d65af38828e735e'
+        );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // 2. Commission Settings
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && settingId == 'commission';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && settingId == 'commission'
+        && isValidCommissionSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 3. Workers (Admin Only)
+    match /workers/{workerId} {
+      allow get: if isAdmin() && isValidId(workerId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(workerId) && isValidWorker(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(workerId) && isValidWorker(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(workerId);
+    }
+
+    // 4. Access Grants (Hashed personal worker codes)
+    match /accessGrants/{codeHash} {
+      allow get: if isSignedIn() && isValidCodeHash(codeHash);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidCodeHash(codeHash) && isValidAccessGrant(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          exists(/databases/$(database)/documents/workers/$(incoming().workerId)) ||
+          existsAfter(/databases/$(database)/documents/workers/$(incoming().workerId))
+        );
+      allow update: if isAdmin() && isValidCodeHash(codeHash) && isValidAccessGrant(incoming())
+        && incoming().workerId == existing().workerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['workerName', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidCodeHash(codeHash);
+    }
+
+    // 5. Worker Sessions
+    match /workerSessions/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
+        && isValidWorkerSession(incoming())
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/accessGrants/$(incoming().codeHash))
+        && get(/databases/$(database)/documents/accessGrants/$(incoming().codeHash)).data.active == true
+        && get(/databases/$(database)/documents/accessGrants/$(incoming().codeHash)).data.workerId == incoming().workerId
+        && exists(/databases/$(database)/documents/workers/$(incoming().workerId))
+        && get(/databases/$(database)/documents/workers/$(incoming().workerId)).data.active == true;
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+    }
+
+    // 6. Call Records
+    match /calls/{callId} {
+      allow get: if isValidId(callId) && (isAdmin() || isWorkerOwner(existing().workerId));
+      allow list: if isAdmin() || (hasWorkerSession() && resource.data.workerId == currentWorkerId());
+      allow create: if isSignedIn() && isValidId(callId) && isValidCallRecord(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isWorkerOwner(incoming().workerId))
+        && exists(/databases/$(database)/documents/workers/$(incoming().workerId));
+      allow update: if isSignedIn() && isValidId(callId) && isValidCallRecord(incoming())
+        && incoming().workerId == existing().workerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isWorkerOwner(existing().workerId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['address', 'organization', 'callStatus', 'notes', 'leadId', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(callId) && (isAdmin() || isWorkerOwner(existing().workerId));
+    }
+
+    // 7. Leads (PII isolated to Admin + Owning Worker)
+    match /leads/{leadId} {
+      allow get: if isValidId(leadId) && (isAdmin() || isWorkerOwner(existing().workerId));
+      allow list: if isAdmin() || (hasWorkerSession() && resource.data.workerId == currentWorkerId());
+      allow create: if isSignedIn() && isValidId(leadId) && isValidLead(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/workers/$(incoming().workerId))
+        && (
+          isAdmin() ||
+          (
+            isWorkerOwner(incoming().workerId)
+            && incoming().adminStatus == 'new'
+            && incoming().checkAmount == 0
+            && incoming().workerEarning == 0
+            && incoming().adminNote == ''
+          )
+        );
+      allow update: if isSignedIn() && isValidId(leadId) && isValidLead(incoming())
+        && incoming().workerId == existing().workerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isWorkerOwner(existing().workerId)
+            && existing().adminStatus in ['new', 'in_progress']
+            && incoming().adminStatus == existing().adminStatus
+            && incoming().checkAmount == existing().checkAmount
+            && incoming().commissionPercent == existing().commissionPercent
+            && incoming().workerEarning == existing().workerEarning
+            && incoming().adminNote == existing().adminNote
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'organization', 'address', 'clientPhone', 'clientEmail',
+              'contactPreference', 'clientQuestions', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(leadId) && isAdmin();
+    }
+
+    // 8. Chat Messages
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && (isAdmin() || isWorkerOwner(existing().workerId));
+      allow list: if isAdmin() || (hasWorkerSession() && resource.data.workerId == currentWorkerId());
+      allow create: if isSignedIn() && isValidId(messageId) && isValidChatMessage(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/workers/$(incoming().workerId))
+        && (
+          (isAdmin() && incoming().senderRole == 'admin' && incoming().readByAdmin == true) ||
+          (isWorkerOwner(incoming().workerId) && incoming().senderRole == 'worker' && incoming().readByWorker == true)
+        );
+      allow update: if isSignedIn() && isValidId(messageId) && isValidChatMessage(incoming())
+        && incoming().workerId == existing().workerId
+        && incoming().senderRole == existing().senderRole
+        && incoming().senderName == existing().senderName
+        && incoming().text == existing().text
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['readByAdmin'])) ||
+          (isWorkerOwner(existing().workerId) && incoming().diff(existing()).affectedKeys().hasOnly(['readByWorker']))
+        );
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+  }
+}
