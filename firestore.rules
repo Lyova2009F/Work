@@ -27,16 +27,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isBootstrappedAdmin() {
-      return isSignedIn()
-        && request.auth.token.email == 'hwcov29@gmail.com'
-        && request.auth.token.email_verified == true;
-    }
-
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function hasWorkerSession() {
@@ -169,10 +161,7 @@ service cloud.firestore {
         && incoming().uid == userId
         && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
-        && (
-          isBootstrappedAdmin() ||
-          incoming().passcodeHash == '9106f1ec4a2142f02273d7a820b6fd53c612fdfbdf8626c96d65af38828e735e'
-        );
+        && incoming().passcodeHash == '9106f1ec4a2142f02273d7a820b6fd53c612fdfbdf8626c96d65af38828e735e';
       allow update: if false;
       allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
     }
