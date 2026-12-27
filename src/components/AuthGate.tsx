@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { signInAnonymously, signInWithPopup, type User } from 'firebase/auth';
+import { signInAnonymously, type User } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { ArrowRight, Eye, EyeOff, KeyRound, Lock } from 'lucide-react';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   ADMIN_ACCESS_CODE,
   DEFAULT_COMMISSION_PERCENT,
@@ -31,62 +31,23 @@ export function AuthGate({ user, authReady, notice = '', onUnlock }: AuthGatePro
   const [code, setCode] = useState('');
   const [showCode, setShowCode] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [anonBlocked, setAnonBlocked] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!authReady || user) return;
-    let cancelled = false;
-
-    signInAnonymously(auth).catch((err: unknown) => {
-      if (cancelled) return;
-      const errCode = (err as { code?: string })?.code ?? '';
-      if (
-        errCode.includes('operation-not-allowed') ||
-        errCode.includes('admin-restricted-operation')
-      ) {
-        setAnonBlocked(true);
-      }
+    signInAnonymously(auth).catch(() => {
+      // Handled smoothly on form submit if connection is unavailable
     });
-
-    return () => {
-      cancelled = true;
-    };
   }, [authReady, user]);
 
   const ensureSessionUser = async (): Promise<User | null> => {
     if (auth.currentUser) return auth.currentUser;
     try {
       const cred = await signInAnonymously(auth);
-      setAnonBlocked(false);
       return cred.user;
-    } catch (err: unknown) {
-      const errCode = (err as { code?: string })?.code ?? '';
-      if (
-        errCode.includes('operation-not-allowed') ||
-        errCode.includes('admin-restricted-operation')
-      ) {
-        setAnonBlocked(true);
-        setError(
-          'Для входа без аккаунта включите «Anonymous» в Firebase Console (Authentication → Sign-in method) или воспользуйтесь кнопкой резервного входа ниже.'
-        );
-      } else {
-        setError('Не удалось установить защищённое соединение. Попробуйте ещё раз.');
-      }
-      return null;
-    }
-  };
-
-  const handleFallbackGoogleSignIn = async () => {
-    setError('');
-    setLoading(true);
-    try {
-      await signInWithPopup(auth, googleProvider);
-      setAnonBlocked(false);
     } catch {
-      setError('Окно входа закрыто. Повторите попытку.');
-    } finally {
-      setLoading(false);
+      setError('Не удалось установить защищённое соединение. Обновите страницу и попробуйте ещё раз.');
+      return null;
     }
   };
 
@@ -116,7 +77,7 @@ export function AuthGate({ user, authReady, notice = '', onUnlock }: AuthGatePro
           if (!adminDoc.exists()) {
             await setDoc(adminRef, {
               uid: activeUser.uid,
-              email: (activeUser.email || 'admin@flashbak.local').slice(0, 200),
+              email: 'admin@flashbak.local',
               passcodeHash,
               createdAt: serverTimestamp(),
             });
@@ -274,22 +235,6 @@ export function AuthGate({ user, authReady, notice = '', onUnlock }: AuthGatePro
             {!loading && <ArrowRight className="w-4 h-4" />}
           </button>
         </form>
-
-        {anonBlocked && !user && (
-          <div className="pt-4 border-t border-[#E2E8F0] space-y-2.5">
-            <p className="text-xs text-[#475569] leading-relaxed">
-              Если анонимный вход ещё не включён в настройках Firebase, вы можете временно авторизоваться через Google:
-            </p>
-            <button
-              type="button"
-              onClick={handleFallbackGoogleSignIn}
-              disabled={loading}
-              className="w-full py-2.5 px-4 text-xs font-semibold text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-xl transition-colors"
-            >
-              Резервный вход через Google
-            </button>
-          </div>
-        )}
       </div>
 
       <footer className="max-w-6xl w-full mx-auto flex justify-center">

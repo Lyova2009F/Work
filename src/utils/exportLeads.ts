@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { formatDateTime, getProductTypeLabel, type Lead, type LeadAdminStatus } from '../types';
+import { formatDateTime, getProductTypeLabel, type Lead, type LeadAdminStatus, type ProductRate } from '../types';
 
 function translateStatus(status: LeadAdminStatus): string {
   switch (status) {
@@ -24,7 +24,7 @@ function escapeCsvCell(value: string | number): string {
   return `"${sanitized.replace(/"/g, '""')}"`;
 }
 
-export function exportLeadsToCSV(leads: Lead[]): void {
+export function exportLeadsToCSV(leads: Lead[], products?: ProductRate[]): void {
   const headers = [
     'Дата',
     'Сотрудник',
@@ -53,7 +53,7 @@ export function exportLeadsToCSV(leads: Lead[]): void {
     lead.address || '',
     lead.clientPhone || '',
     lead.clientEmail || '',
-    getProductTypeLabel(lead.productType),
+    getProductTypeLabel(lead.productType, products),
     lead.contactPreference || '',
     lead.clientQuestions || '',
     translateStatus(lead.adminStatus),
@@ -96,7 +96,7 @@ export function exportLeadsToCSV(leads: Lead[]): void {
   URL.revokeObjectURL(url);
 }
 
-export function exportLeadsToExcel(leads: Lead[]): void {
+export function exportLeadsToExcel(leads: Lead[], products?: ProductRate[]): void {
   const paidLeads = leads.filter((l) => l.adminStatus === 'paid');
   const totalCheck = paidLeads.reduce((sum, l) => sum + (l.checkAmount || 0), 0);
   const totalEarning = paidLeads.reduce((sum, l) => sum + (l.workerEarning || 0), 0);
@@ -108,7 +108,7 @@ export function exportLeadsToExcel(leads: Lead[]): void {
     'Адрес': lead.address || '',
     'Телефон клиента': lead.clientPhone || '',
     'Email клиента': lead.clientEmail || '',
-    'Что желает приобрести': getProductTypeLabel(lead.productType),
+    'Что желает приобрести': getProductTypeLabel(lead.productType, products),
     'Как связаться': lead.contactPreference || '',
     'Вопросы клиента': lead.clientQuestions || '',
     'Статус': translateStatus(lead.adminStatus),

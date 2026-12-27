@@ -77,6 +77,14 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPortfolioSettings(data) {
+      return data.keys().hasAll(['url', 'label', 'updatedAt'])
+        && data.keys().hasOnly(['url', 'label', 'updatedAt'])
+        && isValidVideoUrl(data.url)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
     function isValidWorker(data) {
       return data.keys().hasAll(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'workerGroup', 'createdAt', 'updatedAt'])
@@ -148,7 +156,7 @@ service cloud.firestore {
         && data.clientEmail is string && data.clientEmail.size() <= 160
         && data.contactPreference is string && data.contactPreference.size() <= 300
         && data.clientQuestions is string && data.clientQuestions.size() <= 1000
-        && (!('productType' in data) || data.productType in ['', 'telegram_bot', 'web_platform', 'mobile_app', 'game_2d'])
+        && (!('productType' in data) || (data.productType is string && data.productType.size() <= 128))
         && data.adminStatus in ['new', 'in_progress', 'paid', 'refused']
         && data.checkAmount is number && data.checkAmount >= 0 && data.checkAmount <= 1000000000
         && data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 100
@@ -200,6 +208,17 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidProductRate(data) {
+      return data.keys().hasAll(['name', 'category', 'percent', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'category', 'percent', 'active', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.category is string && data.category.size() <= 60
+        && data.percent is number && data.percent >= 0 && data.percent <= 100
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 1. Admins
     match /admins/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
@@ -213,14 +232,21 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
     }
 
-    // 2. Commission Settings
+    // 2. Commission & Portfolio Settings
     match /settings/{settingId} {
-      allow get: if isSignedIn() && settingId == 'commission';
+      allow get: if isSignedIn() && settingId in ['commission', 'portfolio'];
       allow list: if false;
-      allow create, update: if isAdmin()
-        && settingId == 'commission'
-        && isValidCommissionSettings(incoming())
-        && incoming().updatedAt == request.time;
+      allow create, update: if isAdmin() && (
+        (
+          settingId == 'commission'
+          && isValidCommissionSettings(incoming())
+          && incoming().updatedAt == request.time
+        ) || (
+          settingId == 'portfolio'
+          && isValidPortfolioSettings(incoming())
+          && incoming().updatedAt == request.time
+        )
+      );
       allow delete: if false;
     }
 
@@ -424,6 +450,23 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(templateId);
+    }
+
+    // 11. Product & Game Commission Rates Catalog
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProductRate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProductRate(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(productId);
     }
   }
 }

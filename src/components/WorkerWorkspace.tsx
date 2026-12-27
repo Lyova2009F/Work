@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { getTemplatesForGroup } from '../data/defaultTemplates';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   clampText,
@@ -28,16 +29,19 @@ import {
   FIELD_LIMITS,
   formatAMD,
   formatDateTime,
+  getProductRatePercent,
   getProductTypeLabel,
   getWorkerGroupLabel,
-  LEAD_PRODUCT_OPTIONS,
   normalizeWorkerGroup,
+  resolveProducts,
   type CallRecord,
   type CallStatus,
   type ChatMessage,
   type CommissionSettings,
   type Lead,
   type LeadProductType,
+  type PortfolioSettings,
+  type ProductRate,
   type TextTemplate,
   type TrainingGroupDoc,
   type WorkerGroup,
@@ -103,6 +107,8 @@ export function WorkerWorkspace({
     defaultPercent: DEFAULT_COMMISSION_PERCENT,
     currency: 'AMD',
   });
+  const [remoteProducts, setRemoteProducts] = useState<ProductRate[]>([]);
+  const [portfolio, setPortfolio] = useState<PortfolioSettings | null>(null);
   const [loadingData, setLoadingData] = useState(true);
 
   const revokedRef = useRef(false);
@@ -266,11 +272,52 @@ export function WorkerWorkspace({
       }
     );
 
+    const unsubPortfolio = onSnapshot(
+      doc(db, 'settings', 'portfolio'),
+      (snap) => {
+        if (snap.exists()) {
+          setPortfolio(snap.data() as PortfolioSettings);
+        } else {
+          setPortfolio(null);
+        }
+      },
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          setPortfolio(null);
+          return;
+        }
+        handleFirestoreError(err, OperationType.GET, 'settings/portfolio');
+      }
+    );
+
+    const unsubProducts = onSnapshot(
+      query(collection(db, 'products'), limit(100)),
+      (snap) => {
+        const list: ProductRate[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ProductRate, 'id'>),
+        }));
+        list.sort(
+          (a, b) => (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0)
+        );
+        setRemoteProducts(list);
+      },
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          setRemoteProducts([]);
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'products');
+      }
+    );
+
     return () => {
       unsubCalls();
       unsubLeads();
       unsubMessages();
       unsubSettings();
+      unsubPortfolio();
+      unsubProducts();
     };
   }, [workerId]);
 
@@ -335,6 +382,17 @@ export function WorkerWorkspace({
       setToastMessage((prev) => (prev === msg ? '' : prev));
     }, 3500);
   };
+
+  const effectiveTemplates = useMemo(
+    () => getTemplatesForGroup(templates, workerGroup),
+    [templates, workerGroup]
+  );
+
+  const products = useMemo(() => resolveProducts(remoteProducts), [remoteProducts]);
+  const activeProducts = useMemo(
+    () => products.filter((p) => p.active !== false),
+    [products]
+  );
 
   const unreadChatCount = useMemo(() => {
     return messages.filter((m) => m.senderRole === 'admin' && !m.readByWorker).length;
@@ -465,6 +523,12 @@ export function WorkerWorkspace({
     setLeadError('');
     setSendingLead(true);
     try {
+      const leadCommissionPercent = getProductRatePercent(
+        leadDraft.productType,
+        products,
+        commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
+      );
+
       const leadDoc = await addDoc(collection(db, 'leads'), {
         workerId,
         workerName: clampText(workerName, FIELD_LIMITS.workerNameMax),
@@ -478,7 +542,7 @@ export function WorkerWorkspace({
         clientQuestions: clampText(leadDraft.clientQuestions, FIELD_LIMITS.clientQuestionsMax),
         adminStatus: 'new',
         checkAmount: 0,
-        commissionPercent: commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT,
+        commissionPercent: leadCommissionPercent,
         workerEarning: 0,
         adminNote: '',
         createdAt: serverTimestamp(),
@@ -623,11 +687,11 @@ export function WorkerWorkspace({
               Сотрудник: {workerName}
             </h1>
             <p className="text-sm text-[#475569] mt-0.5">
-              {getWorkerGroupLabel(workerGroup)} · Ставка:{' '}
+              {getWorkerGroupLabel(workerGroup)} · Ставка зависит от продукта (базовая:{' '}
               <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
                 {commissionSettings.defaultPercent}%
-              </span>{' '}
-              от оплаченных чеков (AMD)
+              </span>
+              )
             </p>
           </div>
           <button
@@ -944,7 +1008,7 @@ export function WorkerWorkspace({
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#475569]">
                       {lead.productType && (
                         <span className="text-[#0F172A] font-medium">
-                          Запрос: {getProductTypeLabel(lead.productType)}
+                          Запрос: {getProductTypeLabel(lead.productType, products)}
                         </span>
                       )}
                       {lead.clientPhone && <span>Телефон: {lead.clientPhone}</span>}
@@ -988,18 +1052,26 @@ export function WorkerWorkspace({
           </div>
         )}
 
-        {/* Tab 3: Training (2 videos strictly for this worker's group) */}
+        {/* Tab 3: Training (2 videos with covers + side-by-side templates for this group only) */}
         {activeTab === 'training' && (
           <TrainingSection
             workerGroup={workerGroup}
             training={training}
+            templates={effectiveTemplates}
+            portfolio={portfolio}
             loading={loadingTraining}
+            onOpenTemplatesTab={() => setActiveTab('templates')}
           />
         )}
 
         {/* Tab 4: Information / Copyable Templates */}
         {activeTab === 'templates' && (
-          <TemplatesSection templates={templates} loading={loadingTemplates} />
+          <TemplatesSection
+            workerGroup={workerGroup}
+            templates={effectiveTemplates}
+            portfolio={portfolio}
+            loading={loadingTemplates}
+          />
         )}
 
         {/* Tab 5: Chat */}
@@ -1046,25 +1118,28 @@ export function WorkerWorkspace({
                   Что желает приобрести клиент
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {LEAD_PRODUCT_OPTIONS.map((option) => {
-                    const selected = leadDraft.productType === option.value;
+                  {activeProducts.map((option) => {
+                    const selected = leadDraft.productType === option.id;
                     return (
                       <button
-                        key={option.value}
+                        key={option.id}
                         type="button"
                         onClick={() =>
                           setLeadDraft((d) => ({
                             ...d,
-                            productType: selected ? '' : option.value,
+                            productType: selected ? '' : option.id,
                           }))
                         }
-                        className={`px-3 py-2 text-xs font-medium text-left rounded-lg border transition-colors ${
+                        className={`px-3 py-2 text-xs font-medium text-left rounded-lg border transition-colors flex items-center justify-between gap-2 ${
                           selected
                             ? 'bg-[#EFF6FF] border-[#1D4ED8] text-[#1D4ED8]'
                             : 'bg-white border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]'
                         }`}
                       >
-                        {option.label}
+                        <span className="truncate">{option.name}</span>
+                        <span className="font-mono font-semibold tabular-nums shrink-0 opacity-80">
+                          {option.percent}%
+                        </span>
                       </button>
                     );
                   })}

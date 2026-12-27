@@ -21,6 +21,7 @@ import {
   Edit3,
   FileSpreadsheet,
   GraduationCap,
+  Layers,
   LogOut,
   MessageSquare,
   Percent,
@@ -44,11 +45,12 @@ import {
   formatAMD,
   formatDateTime,
   generateWorkerCode,
+  getProductRatePercent,
   getProductTypeLabel,
   getWorkerGroupLabel,
   hashAccessCode,
-  LEAD_PRODUCT_OPTIONS,
   normalizeWorkerGroup,
+  resolveProducts,
   WORKER_GROUPS,
   type CallRecord,
   type CallStatus,
@@ -57,10 +59,12 @@ import {
   type Lead,
   type LeadAdminStatus,
   type LeadProductType,
+  type ProductRate,
   type Worker,
   type WorkerGroup,
 } from '../types';
 import { exportLeadsToCSV, exportLeadsToExcel } from '../utils/exportLeads';
+import { AdminProductsManager } from './AdminProductsManager';
 import { AdminTrainingManager } from './AdminTrainingManager';
 import { BrandMark } from './BrandMark';
 import { ChatPanel } from './ChatPanel';
@@ -69,7 +73,7 @@ interface AdminDashboardProps {
   onSwitchCode: () => void;
 }
 
-type AdminSection = 'leads' | 'calls' | 'workers' | 'content' | 'chat';
+type AdminSection = 'leads' | 'calls' | 'workers' | 'products' | 'content' | 'chat';
 
 export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
   const [section, setSection] = useState<AdminSection>('leads');
@@ -81,6 +85,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     defaultPercent: DEFAULT_COMMISSION_PERCENT,
     currency: 'AMD',
   });
+  const [remoteProducts, setRemoteProducts] = useState<ProductRate[]>([]);
 
   // Filters
   const [leadStatusFilter, setLeadStatusFilter] = useState<'all' | LeadAdminStatus>('all');
@@ -99,6 +104,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
   // Payment modal (when clicking ✓)
   const [payingLead, setPayingLead] = useState<Lead | null>(null);
+  const [payProductType, setPayProductType] = useState<string>('');
   const [payAmountInput, setPayAmountInput] = useState('');
   const [payPercentInput, setPayPercentInput] = useState('20');
   const [payAdminNote, setPayAdminNote] = useState('');
@@ -239,12 +245,28 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
       (err) => handleFirestoreError(err, OperationType.LIST, 'messages')
     );
 
+    const unsubProducts = onSnapshot(
+      query(collection(db, 'products'), limit(100)),
+      (snap) => {
+        const list: ProductRate[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ProductRate, 'id'>),
+        }));
+        list.sort(
+          (a, b) => (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0)
+        );
+        setRemoteProducts(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'products')
+    );
+
     return () => {
       unsubSettings();
       unsubWorkers();
       unsubCalls();
       unsubLeads();
       unsubMessages();
+      unsubProducts();
     };
   }, []);
 
@@ -259,12 +281,18 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     return map;
   }, [workers]);
 
-  const getEffectivePercentForWorker = (workerId: string): number => {
+  const products = useMemo(() => resolveProducts(remoteProducts), [remoteProducts]);
+
+  const getEffectivePercentForLead = (workerId: string, productType?: string): number => {
     const w = workerMap[workerId];
     if (w && !w.useDefaultPercent) {
       return w.customPercent;
     }
-    return commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT;
+    return getProductRatePercent(
+      productType,
+      products,
+      commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
+    );
   };
 
   const leadStats = useMemo(() => {
@@ -294,10 +322,10 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
         l.clientPhone.toLowerCase().includes(q) ||
         l.clientEmail.toLowerCase().includes(q) ||
         l.workerName.toLowerCase().includes(q) ||
-        getProductTypeLabel(l.productType).toLowerCase().includes(q)
+        getProductTypeLabel(l.productType, products).toLowerCase().includes(q)
       );
     });
-  }, [leads, leadStatusFilter, leadProductFilter, leadWorkerFilter, leadSearch]);
+  }, [leads, leadStatusFilter, leadProductFilter, leadWorkerFilter, leadSearch, products]);
 
   const filteredWorkers = useMemo(() => {
     if (workerGroupFilter === 'all') return workers;
@@ -320,8 +348,9 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
   // --- Lead Actions ---
   const openPayModal = (lead: Lead) => {
-    const effectivePercent = getEffectivePercentForWorker(lead.workerId);
+    const effectivePercent = getEffectivePercentForLead(lead.workerId, lead.productType);
     setPayingLead(lead);
+    setPayProductType(lead.productType || '');
     setPayAmountInput(lead.checkAmount > 0 ? String(lead.checkAmount) : '');
     setPayPercentInput(String(lead.checkAmount > 0 ? lead.commissionPercent : effectivePercent));
     setPayAdminNote(lead.adminNote || '');
@@ -339,6 +368,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     setSavingPay(true);
     try {
       await updateDoc(doc(db, 'leads', payingLead.id), {
+        productType: payProductType,
         adminStatus: 'paid',
         checkAmount: Math.round(amount),
         commissionPercent: percent,
@@ -382,7 +412,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
       adminStatus: lead.adminStatus,
       checkAmount: String(lead.checkAmount),
       commissionPercent: String(
-        lead.commissionPercent || getEffectivePercentForWorker(lead.workerId)
+        lead.commissionPercent || getEffectivePercentForLead(lead.workerId, lead.productType)
       ),
       adminNote: lead.adminNote,
     });
@@ -727,6 +757,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     { id: 'leads', label: 'Заявки и оплаты', icon: Wallet, badge: leadStats.newCount },
     { id: 'calls', label: 'Журнал обзвона', icon: PhoneCall },
     { id: 'workers', label: 'Рабочие и коды', icon: Users },
+    { id: 'products', label: 'Услуги и %', icon: Layers },
     { id: 'content', label: 'Обучение и шаблоны', icon: GraduationCap },
     { id: 'chat', label: 'Сообщения рабочим', icon: MessageSquare, badge: unreadMessagesCount },
   ];
@@ -853,7 +884,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                     type="button"
                     disabled={filteredLeads.length === 0}
                     onClick={() => {
-                      exportLeadsToCSV(filteredLeads);
+                      exportLeadsToCSV(filteredLeads, products);
                       showToast(`Экспортировано в CSV: ${filteredLeads.length} записей`);
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#334155] bg-white hover:bg-[#F8FAFC] disabled:opacity-50 border border-[#CBD5E1] rounded-lg transition-colors whitespace-nowrap"
@@ -865,7 +896,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                     type="button"
                     disabled={filteredLeads.length === 0}
                     onClick={() => {
-                      exportLeadsToExcel(filteredLeads);
+                      exportLeadsToExcel(filteredLeads, products);
                       showToast(`Экспортировано в Excel: ${filteredLeads.length} записей`);
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
@@ -910,9 +941,9 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                       className="px-3 py-1.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#1D4ED8]"
                     >
                       <option value="all">Все продукты</option>
-                      {LEAD_PRODUCT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
+                      {products.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.name} ({opt.percent}%)
                         </option>
                       ))}
                     </select>
@@ -1063,7 +1094,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                             <span>
                               Желает приобрести:{' '}
                               <strong className="text-[#1D4ED8]">
-                                {getProductTypeLabel(lead.productType)}
+                                {getProductTypeLabel(lead.productType, products)}
                               </strong>
                             </span>
                           )}
@@ -1601,10 +1632,27 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
             </div>
           )}
 
-          {/* SECTION 4: TRAINING VIDEOS & TEMPLATES */}
+          {/* SECTION 4: PRODUCTS, GAMES & COMMISSION RATES */}
+          {section === 'products' && (
+            <AdminProductsManager
+              remoteProducts={remoteProducts}
+              defaultPercent={commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT}
+              onSaveDefaultPercent={async (nextPercent) => {
+                await setDoc(doc(db, 'settings', 'commission'), {
+                  defaultPercent: nextPercent,
+                  currency: 'AMD',
+                  updatedAt: serverTimestamp(),
+                });
+                showToast(`Резервная ставка обновлена: ${nextPercent}%`);
+              }}
+              onToast={showToast}
+            />
+          )}
+
+          {/* SECTION 5: TRAINING VIDEOS & TEMPLATES */}
           {section === 'content' && <AdminTrainingManager onToast={showToast} />}
 
-          {/* SECTION 5: CHAT WITH WORKERS */}
+          {/* SECTION 6: CHAT WITH WORKERS */}
           {section === 'chat' && (
             <ChatPanel
               role="admin"
@@ -1655,6 +1703,46 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                   className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#16A34A]"
                   autoFocus
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#475569] mb-1">
+                  Вид продукта / игры
+                </label>
+                <select
+                  value={payProductType}
+                  onChange={(e) => {
+                    const nextProduct = e.target.value;
+                    setPayProductType(nextProduct);
+                    const nextRate = getProductRatePercent(
+                      nextProduct,
+                      products,
+                      commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
+                    );
+                    setPayPercentInput(String(nextRate));
+                  }}
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                >
+                  <option value="">
+                    Не указано (базовая ставка {commissionSettings.defaultPercent}%)
+                  </option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {p.percent}%
+                    </option>
+                  ))}
+                </select>
+                {(() => {
+                  const w = workerMap[payingLead.workerId];
+                  if (w && !w.useDefaultPercent) {
+                    return (
+                      <p className="text-[11px] text-[#1D4ED8] mt-1">
+                        У сотрудника задана личная ставка {w.customPercent}% (при выборе продукта подставится ставка продукта).
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               <div>
@@ -1801,18 +1889,27 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                 </label>
                 <select
                   value={editLeadForm.productType}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextProduct = e.target.value;
+                    const nextRate = getProductRatePercent(
+                      nextProduct,
+                      products,
+                      commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
+                    );
                     setEditLeadForm((f) => ({
                       ...f,
-                      productType: e.target.value as LeadProductType | '',
-                    }))
-                  }
+                      productType: nextProduct,
+                      commissionPercent: String(nextRate),
+                    }));
+                  }}
                   className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg"
                 >
-                  <option value="">Не указано</option>
-                  {LEAD_PRODUCT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                  <option value="">
+                    Не указано (базовая {commissionSettings.defaultPercent}%)
+                  </option>
+                  {products.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.name} — {opt.percent}%
                     </option>
                   ))}
                 </select>

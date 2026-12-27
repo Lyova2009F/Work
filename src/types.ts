@@ -24,6 +24,8 @@ export const FIELD_LIMITS = {
   templateTitleMax: 120,
   templateCategoryMax: 60,
   templateContentMax: 3000,
+  productNameMax: 100,
+  productCategoryMax: 60,
   maxAmount: 1_000_000_000,
 } as const;
 
@@ -32,21 +34,46 @@ export type LeadAdminStatus = 'new' | 'in_progress' | 'paid' | 'refused';
 export type RoleMode = 'admin' | 'worker';
 export type WorkerGroup = 'group_1' | 'group_2';
 export type TemplateAudience = 'all' | WorkerGroup;
-export type LeadProductType = 'telegram_bot' | 'web_platform' | 'mobile_app' | 'game_2d';
+export type LeadProductType = string;
 
-export const WORKER_GROUPS: { value: WorkerGroup; label: string; shortLabel: string; description: string }[] = [
+export const WORKER_GROUPS: {
+  value: WorkerGroup;
+  label: string;
+  shortLabel: string;
+  description: string;
+  codesHint: string;
+}[] = [
   {
     value: 'group_1',
-    label: 'Группа 1',
+    label: 'Первая группа',
     shortLabel: 'Гр. 1',
-    description: 'Доступны 2 обучающих видео для первой группы',
+    description: 'Поиск клиентов в интернете: Telegram, YouTube, соцсети и сообщества',
+    codesHint: 'А1–А8 и В1–В8',
   },
   {
     value: 'group_2',
-    label: 'Группа 2',
+    label: 'Вторая группа',
     shortLabel: 'Гр. 2',
-    description: 'Доступны 2 обучающих видео для второй группы',
+    description: 'Звонки компаниям, затем WhatsApp, Telegram и почта',
+    codesHint: 'Б1–Б8 и В1–В8',
   },
+];
+
+export interface ProductRate {
+  id: string;
+  name: string;
+  category: string;
+  percent: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_PRODUCT_RATES: Omit<ProductRate, 'createdAt' | 'updatedAt'>[] = [
+  { id: 'telegram_bot', name: 'Telegram-бот', category: 'Боты', percent: DEFAULT_COMMISSION_PERCENT, active: true },
+  { id: 'web_platform', name: 'Веб-платформа или веб-сайт', category: 'Веб', percent: DEFAULT_COMMISSION_PERCENT, active: true },
+  { id: 'mobile_app', name: 'Приложение', category: 'Приложения', percent: DEFAULT_COMMISSION_PERCENT, active: true },
+  { id: 'game_2d', name: '2D игра', category: 'Игры', percent: DEFAULT_COMMISSION_PERCENT, active: true },
 ];
 
 export const LEAD_PRODUCT_OPTIONS: { value: LeadProductType; label: string }[] = [
@@ -56,28 +83,60 @@ export const LEAD_PRODUCT_OPTIONS: { value: LeadProductType; label: string }[] =
   { value: 'game_2d', label: '2D игра' },
 ];
 
+export function resolveProducts(remoteProducts: ProductRate[]): ProductRate[] {
+  if (remoteProducts.length > 0) {
+    return remoteProducts;
+  }
+  return DEFAULT_PRODUCT_RATES.map((p) => ({ ...p }));
+}
+
 export function normalizeWorkerGroup(value?: string): WorkerGroup {
   return value === 'group_2' ? 'group_2' : 'group_1';
 }
 
 export function getWorkerGroupLabel(value?: string): string {
-  return value === 'group_2' ? 'Группа 2' : 'Группа 1';
+  return value === 'group_2' ? 'Вторая группа' : 'Первая группа';
 }
 
-export function getProductTypeLabel(value?: string): string {
+export function getProductTypeLabel(value?: string, products?: ProductRate[]): string {
+  if (!value) return 'Не указано';
+  if (products && products.length > 0) {
+    const dynamic = products.find((item) => item.id === value);
+    if (dynamic) return dynamic.name;
+  }
   const match = LEAD_PRODUCT_OPTIONS.find((item) => item.value === value);
-  return match ? match.label : 'Не указано';
+  return match ? match.label : value;
+}
+
+export function getProductRatePercent(
+  productId: string | undefined,
+  products: ProductRate[],
+  fallbackPercent: number
+): number {
+  if (productId) {
+    const match = products.find((p) => p.id === productId);
+    if (match && Number.isFinite(match.percent)) {
+      return match.percent;
+    }
+  }
+  return fallbackPercent;
 }
 
 export function getAudienceLabel(audience: TemplateAudience): string {
-  if (audience === 'group_1') return 'Группа 1';
-  if (audience === 'group_2') return 'Группа 2';
-  return 'Все сотрудники';
+  if (audience === 'group_1') return 'Первая группа';
+  if (audience === 'group_2') return 'Вторая группа';
+  return 'Обе группы';
 }
 
 export interface CommissionSettings {
   defaultPercent: number;
   currency: 'AMD';
+  updatedAt?: Timestamp | null;
+}
+
+export interface PortfolioSettings {
+  url: string;
+  label: string;
   updatedAt?: Timestamp | null;
 }
 

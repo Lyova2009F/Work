@@ -2,6 +2,7 @@ export interface ParsedVideoSource {
   kind: 'embed' | 'direct' | 'link' | 'empty';
   src: string;
   originalUrl: string;
+  thumbnailUrl?: string;
 }
 
 const DIRECT_VIDEO_EXTENSIONS = /\.(mp4|webm|ogg|mov)(\?.*)?$/i;
@@ -38,8 +39,9 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource {
         if (videoId && /^[a-zA-Z0-9_\-]{6,20}$/.test(videoId)) {
           return {
             kind: 'embed',
-            src: `https://www.youtube.com/embed/${videoId}?rel=0`,
+            src: `https://www.youtube.com/embed/${videoId}?rel=0&autoplay=1`,
             originalUrl: trimmed,
+            thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
           };
         }
       }
@@ -47,8 +49,9 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource {
       if (shortMatch) {
         return {
           kind: 'embed',
-          src: `https://www.youtube.com/embed/${shortMatch[2]}?rel=0`,
+          src: `https://www.youtube.com/embed/${shortMatch[2]}?rel=0&autoplay=1`,
           originalUrl: trimmed,
+          thumbnailUrl: `https://img.youtube.com/vi/${shortMatch[2]}/hqdefault.jpg`,
         };
       }
     }
@@ -58,8 +61,9 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource {
       if (videoId && /^[a-zA-Z0-9_\-]{6,20}$/.test(videoId)) {
         return {
           kind: 'embed',
-          src: `https://www.youtube.com/embed/${videoId}?rel=0`,
+          src: `https://www.youtube.com/embed/${videoId}?rel=0&autoplay=1`,
           originalUrl: trimmed,
+          thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
         };
       }
     }
@@ -70,22 +74,22 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource {
       if (vimeoMatch) {
         return {
           kind: 'embed',
-          src: `https://player.vimeo.com/video/${vimeoMatch[1]}`,
+          src: `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1`,
           originalUrl: trimmed,
         };
       }
     }
 
-    // Direct video file
+    // Direct video file (fragment #t=0.5 shows a frame from the video as cover)
     if (DIRECT_VIDEO_EXTENSIONS.test(url.pathname)) {
       return {
         kind: 'direct',
-        src: trimmed,
+        src: trimmed.includes('#t=') ? trimmed : `${trimmed}#t=0.5`,
         originalUrl: trimmed,
       };
     }
 
-    // Other safe external video platforms (Google Drive, Loom, RuTube, etc.)
+    // Google Drive preview embed
     if (host === 'drive.google.com') {
       const driveMatch = url.pathname.match(/\/file\/d\/([a-zA-Z0-9_\-]+)/);
       if (driveMatch) {
