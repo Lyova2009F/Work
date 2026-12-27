@@ -8,7 +8,7 @@ import {
   Info,
   Search,
 } from 'lucide-react';
-import { FLASHBAK_SEND_RULES } from '../data/defaultTemplates';
+import { FLASHBAK_SEND_RULES, isTemplateAllowedForGroup } from '../data/defaultTemplates';
 import {
   getAudienceLabel,
   getWorkerGroupLabel,
@@ -40,11 +40,10 @@ export function TemplatesSection({
   const safePortfolioUrl =
     portfolio?.url && isSafeHttpUrl(portfolio.url) ? portfolio.url.trim() : '';
 
-  // Strict client-side guard: workers only ever see their own group + shared texts
+  // Strict guard: Group 1 never sees Б-items; Group 2 never sees А-items
+  // (applies even when "Все разделы" is selected)
   const allowedTemplates = useMemo(() => {
-    return templates.filter(
-      (item) => item.audience === 'all' || item.audience === workerGroup
-    );
+    return templates.filter((item) => isTemplateAllowedForGroup(item, workerGroup));
   }, [templates, workerGroup]);
 
   const categories = useMemo(() => {

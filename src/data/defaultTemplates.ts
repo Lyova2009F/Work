@@ -246,18 +246,38 @@ export function sortTemplatesByCode(items: TextTemplate[]): TextTemplate[] {
   });
 }
 
+export function isTemplateAllowedForGroup(
+  item: Pick<TextTemplate, 'audience' | 'title'>,
+  workerGroup: WorkerGroup
+): boolean {
+  if (item.audience !== 'all' && item.audience !== workerGroup) {
+    return false;
+  }
+  const trimmedTitle = item.title.trim();
+  // Strict prefix isolation:
+  // Group 1 (А1–А8 + В1–В8) must NEVER see Б-items, even if marked as "all".
+  // Group 2 (Б1–Б8 + В1–В8) must NEVER see А-items, even if marked as "all".
+  if (workerGroup === 'group_1' && /^[БB]\d+/i.test(trimmedTitle)) {
+    return false;
+  }
+  if (workerGroup === 'group_2' && /^[АA]\d+/i.test(trimmedTitle)) {
+    return false;
+  }
+  return true;
+}
+
 export function getTemplatesForGroup(
   remoteTemplates: TextTemplate[],
   workerGroup: WorkerGroup
 ): TextTemplate[] {
-  const allowedRemote = remoteTemplates.filter(
-    (item) => item.audience === 'all' || item.audience === workerGroup
+  const allowedRemote = remoteTemplates.filter((item) =>
+    isTemplateAllowedForGroup(item, workerGroup)
   );
   if (allowedRemote.length > 0) {
     return sortTemplatesByCode(allowedRemote);
   }
-  const defaults = DEFAULT_FLASHBAK_TEMPLATES.filter(
-    (item) => item.audience === 'all' || item.audience === workerGroup
+  const defaults = DEFAULT_FLASHBAK_TEMPLATES.filter((item) =>
+    isTemplateAllowedForGroup(item, workerGroup)
   ).map((item) => ({
     id: getDefaultTemplateDocId(item.code),
     title: item.title,
