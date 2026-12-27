@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   addDoc,
   collection,
@@ -45,7 +45,9 @@ import {
   formatAMD,
   formatDateTime,
   generateWorkerCode,
+  getProductPercentForGroup,
   getProductRatePercent,
+  getProductsForGroup,
   getProductTypeLabel,
   getWorkerGroupLabel,
   hashAccessCode,
@@ -64,6 +66,7 @@ import {
   type WorkerGroup,
 } from '../types';
 import { exportLeadsToCSV, exportLeadsToExcel } from '../utils/exportLeads';
+import { AdminNotificationsBell } from './AdminNotificationsBell';
 import { AdminProductsManager } from './AdminProductsManager';
 import { AdminTrainingManager } from './AdminTrainingManager';
 import { BrandMark } from './BrandMark';
@@ -80,7 +83,9 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [leadsLoaded, setLeadsLoaded] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messagesLoaded, setMessagesLoaded] = useState(false);
   const [commissionSettings, setCommissionSettings] = useState<CommissionSettings>({
     defaultPercent: DEFAULT_COMMISSION_PERCENT,
     currency: 'AMD',
@@ -167,12 +172,12 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
   const [toast, setToast] = useState('');
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? '' : prev));
     }, 3500);
-  };
+  }, []);
 
   useEffect(() => {
     const unsubSettings = onSnapshot(
@@ -229,6 +234,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
           (a, b) => (b.createdAt?.toMillis() ?? Date.now()) - (a.createdAt?.toMillis() ?? Date.now())
         );
         setLeads(list);
+        setLeadsLoaded(true);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'leads')
     );
@@ -241,6 +247,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
           ...(d.data() as Omit<ChatMessage, 'id'>),
         }));
         setMessages(list);
+        setMessagesLoaded(true);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'messages')
     );
@@ -283,6 +290,10 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
   const products = useMemo(() => resolveProducts(remoteProducts), [remoteProducts]);
 
+  const getWorkerGroup = (workerId: string): WorkerGroup => {
+    return normalizeWorkerGroup(workerMap[workerId]?.workerGroup);
+  };
+
   const getEffectivePercentForLead = (workerId: string, productType?: string): number => {
     const w = workerMap[workerId];
     if (w && !w.useDefaultPercent) {
@@ -291,9 +302,30 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     return getProductRatePercent(
       productType,
       products,
-      commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
+      commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT,
+      normalizeWorkerGroup(w?.workerGroup)
     );
   };
+
+  const handleMarkMessagesRead = useCallback(
+    async (workerId?: string) => {
+      const targets = messages.filter(
+        (m) =>
+          m.senderRole === 'worker' &&
+          !m.readByAdmin &&
+          (!workerId || m.workerId === workerId)
+      );
+      if (targets.length === 0) return;
+      try {
+        await Promise.all(
+          targets.map((m) => updateDoc(doc(db, 'messages', m.id), { readByAdmin: true }))
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, 'messages');
+      }
+    },
+    [messages]
+  );
 
   const leadStats = useMemo(() => {
     const paid = leads.filter((l) => l.adminStatus === 'paid');
@@ -816,7 +848,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 bg-white border-b border-[#E2E8F0] px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="h-16 bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0] px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg font-semibold text-[#0F172A] truncate">
               {navItems.find((n) => n.id === section)?.label}
@@ -824,9 +856,26 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline text-xs text-[#64748B] font-mono tabular-nums">
-              Комиссия: {commissionSettings.defaultPercent}% · AMD (֏)
+            <span className="hidden md:inline text-xs text-[#64748B] font-mono tabular-nums">
+              База: {commissionSettings.defaultPercent}% · AMD (֏)
             </span>
+            <AdminNotificationsBell
+              leads={leads}
+              messages={messages}
+              products={products}
+              leadsLoaded={leadsLoaded}
+              messagesLoaded={messagesLoaded}
+              onOpenLeads={() => {
+                setSection('leads');
+                setLeadStatusFilter('new');
+              }}
+              onOpenChat={(wId) => {
+                setChatWorkerId(wId);
+                setSection('chat');
+              }}
+              onMarkMessagesRead={handleMarkMessagesRead}
+              onToast={showToast}
+            />
             <button
               type="button"
               onClick={onSwitchCode}
@@ -941,11 +990,22 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                       className="px-3 py-1.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#1D4ED8]"
                     >
                       <option value="all">Все продукты</option>
-                      {products.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.name} ({opt.percent}%)
-                        </option>
-                      ))}
+                      {products.map((opt) => {
+                        const fallback = commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT;
+                        const g1 = getProductPercentForGroup(opt, 'group_1', fallback);
+                        const g2 = getProductPercentForGroup(opt, 'group_2', fallback);
+                        const label =
+                          opt.group === 'group_1'
+                            ? `${opt.name} (Гр. 1: ${g1}%)`
+                            : opt.group === 'group_2'
+                            ? `${opt.name} (Гр. 2: ${g2}%)`
+                            : `${opt.name} (Гр. 1: ${g1}% / Гр. 2: ${g2}%)`;
+                        return (
+                          <option key={opt.id} value={opt.id}>
+                            {label}
+                          </option>
+                        );
+                      })}
                     </select>
 
                     <select
@@ -998,7 +1058,12 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                               )}
                             </div>
                             <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
-                              <span>Рабочий: <strong className="text-[#0F172A]">{lead.workerName}</strong></span>
+                              <span>
+                                Рабочий: <strong className="text-[#0F172A]">{lead.workerName}</strong>{' '}
+                                <span className="text-[#64748B]">
+                                  ({getWorkerGroupLabel(getWorkerGroup(lead.workerId))})
+                                </span>
+                              </span>
                               <span aria-hidden="true">·</span>
                               <span className="font-mono tabular-nums">{formatDateTime(lead.createdAt)}</span>
                               <span aria-hidden="true">·</span>
@@ -1675,7 +1740,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                   Подтверждение оплаты чека
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  {payingLead.organization || 'Клиент'} · Сотрудник: {payingLead.workerName}
+                  {payingLead.organization || 'Клиент'} · Сотрудник: {payingLead.workerName} ({getWorkerGroupLabel(getWorkerGroup(payingLead.workerId))})
                 </p>
               </div>
               <button
@@ -1707,41 +1772,46 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
               <div>
                 <label className="block text-xs font-medium text-[#475569] mb-1">
-                  Вид продукта / игры
+                  Вид продукта / игры ({getWorkerGroupLabel(getWorkerGroup(payingLead.workerId))})
                 </label>
-                <select
-                  value={payProductType}
-                  onChange={(e) => {
-                    const nextProduct = e.target.value;
-                    setPayProductType(nextProduct);
-                    const nextRate = getProductRatePercent(
-                      nextProduct,
-                      products,
-                      commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
-                    );
-                    setPayPercentInput(String(nextRate));
-                  }}
-                  className="w-full px-3.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-                >
-                  <option value="">
-                    Не указано (базовая ставка {commissionSettings.defaultPercent}%)
-                  </option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — {p.percent}%
-                    </option>
-                  ))}
-                </select>
                 {(() => {
+                  const payingGroup = getWorkerGroup(payingLead.workerId);
+                  const fallback = commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT;
+                  const groupProducts = getProductsForGroup(products, payingGroup, true);
                   const w = workerMap[payingLead.workerId];
-                  if (w && !w.useDefaultPercent) {
-                    return (
-                      <p className="text-[11px] text-[#1D4ED8] mt-1">
-                        У сотрудника задана личная ставка {w.customPercent}% (при выборе продукта подставится ставка продукта).
-                      </p>
-                    );
-                  }
-                  return null;
+                  return (
+                    <>
+                      <select
+                        value={payProductType}
+                        onChange={(e) => {
+                          const nextProduct = e.target.value;
+                          setPayProductType(nextProduct);
+                          const nextRate = getProductRatePercent(
+                            nextProduct,
+                            products,
+                            fallback,
+                            payingGroup
+                          );
+                          setPayPercentInput(String(nextRate));
+                        }}
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                      >
+                        <option value="">
+                          Не указано (базовая ставка {commissionSettings.defaultPercent}%)
+                        </option>
+                        {groupProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — {getProductPercentForGroup(p, payingGroup, fallback)}%
+                          </option>
+                        ))}
+                      </select>
+                      {w && !w.useDefaultPercent && (
+                        <p className="text-[11px] text-[#1D4ED8] mt-1">
+                          У сотрудника задана личная ставка {w.customPercent}% (при выборе продукта подставится ставка продукта для этой группы).
+                        </p>
+                      )}
+                    </>
+                  );
                 })()}
               </div>
 
@@ -1885,34 +1955,42 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
               <div>
                 <label className="block text-xs font-medium text-[#475569] mb-1">
-                  Что желает приобрести клиент
+                  Что желает приобрести клиент ({getWorkerGroupLabel(getWorkerGroup(editingLead.workerId))})
                 </label>
-                <select
-                  value={editLeadForm.productType}
-                  onChange={(e) => {
-                    const nextProduct = e.target.value;
-                    const nextRate = getProductRatePercent(
-                      nextProduct,
-                      products,
-                      commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
-                    );
-                    setEditLeadForm((f) => ({
-                      ...f,
-                      productType: nextProduct,
-                      commissionPercent: String(nextRate),
-                    }));
-                  }}
-                  className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg"
-                >
-                  <option value="">
-                    Не указано (базовая {commissionSettings.defaultPercent}%)
-                  </option>
-                  {products.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.name} — {opt.percent}%
-                    </option>
-                  ))}
-                </select>
+                {(() => {
+                  const editGroup = getWorkerGroup(editingLead.workerId);
+                  const fallback = commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT;
+                  const groupProducts = getProductsForGroup(products, editGroup, true);
+                  return (
+                    <select
+                      value={editLeadForm.productType}
+                      onChange={(e) => {
+                        const nextProduct = e.target.value;
+                        const nextRate = getProductRatePercent(
+                          nextProduct,
+                          products,
+                          fallback,
+                          editGroup
+                        );
+                        setEditLeadForm((f) => ({
+                          ...f,
+                          productType: nextProduct,
+                          commissionPercent: String(nextRate),
+                        }));
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg"
+                    >
+                      <option value="">
+                        Не указано (базовая {commissionSettings.defaultPercent}%)
+                      </option>
+                      {groupProducts.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.name} — {getProductPercentForGroup(opt, editGroup, fallback)}%
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()}
               </div>
 
               <div>

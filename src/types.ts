@@ -59,21 +59,57 @@ export const WORKER_GROUPS: {
   },
 ];
 
+export type ProductAudience = 'all' | WorkerGroup;
+
 export interface ProductRate {
   id: string;
   name: string;
   category: string;
   percent: number;
+  group?: ProductAudience;
+  groupPercents?: Partial<Record<WorkerGroup, number>>;
   active: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
 
 export const DEFAULT_PRODUCT_RATES: Omit<ProductRate, 'createdAt' | 'updatedAt'>[] = [
-  { id: 'telegram_bot', name: 'Telegram-бот', category: 'Боты', percent: DEFAULT_COMMISSION_PERCENT, active: true },
-  { id: 'web_platform', name: 'Веб-платформа или веб-сайт', category: 'Веб', percent: DEFAULT_COMMISSION_PERCENT, active: true },
-  { id: 'mobile_app', name: 'Приложение', category: 'Приложения', percent: DEFAULT_COMMISSION_PERCENT, active: true },
-  { id: 'game_2d', name: '2D игра', category: 'Игры', percent: DEFAULT_COMMISSION_PERCENT, active: true },
+  {
+    id: 'telegram_bot',
+    name: 'Telegram-бот',
+    category: 'Боты',
+    percent: DEFAULT_COMMISSION_PERCENT,
+    group: 'all',
+    groupPercents: { group_1: DEFAULT_COMMISSION_PERCENT, group_2: DEFAULT_COMMISSION_PERCENT },
+    active: true,
+  },
+  {
+    id: 'web_platform',
+    name: 'Веб-платформа или веб-сайт',
+    category: 'Веб',
+    percent: DEFAULT_COMMISSION_PERCENT,
+    group: 'all',
+    groupPercents: { group_1: DEFAULT_COMMISSION_PERCENT, group_2: DEFAULT_COMMISSION_PERCENT },
+    active: true,
+  },
+  {
+    id: 'mobile_app',
+    name: 'Приложение',
+    category: 'Приложения',
+    percent: DEFAULT_COMMISSION_PERCENT,
+    group: 'all',
+    groupPercents: { group_1: DEFAULT_COMMISSION_PERCENT, group_2: DEFAULT_COMMISSION_PERCENT },
+    active: true,
+  },
+  {
+    id: 'game_2d',
+    name: '2D игра',
+    category: 'Игры',
+    percent: DEFAULT_COMMISSION_PERCENT,
+    group: 'all',
+    groupPercents: { group_1: DEFAULT_COMMISSION_PERCENT, group_2: DEFAULT_COMMISSION_PERCENT },
+    active: true,
+  },
 ];
 
 export const LEAD_PRODUCT_OPTIONS: { value: LeadProductType; label: string }[] = [
@@ -87,7 +123,40 @@ export function resolveProducts(remoteProducts: ProductRate[]): ProductRate[] {
   if (remoteProducts.length > 0) {
     return remoteProducts;
   }
-  return DEFAULT_PRODUCT_RATES.map((p) => ({ ...p }));
+  return DEFAULT_PRODUCT_RATES.map((p) => ({
+    ...p,
+    groupPercents: { ...p.groupPercents },
+  }));
+}
+
+export function isProductVisibleForGroup(product: ProductRate, group: WorkerGroup): boolean {
+  const audience = product.group ?? 'all';
+  return audience === 'all' || audience === group;
+}
+
+export function getProductsForGroup(
+  products: ProductRate[],
+  group: WorkerGroup,
+  includeInactive = false
+): ProductRate[] {
+  return products.filter(
+    (p) => (includeInactive || p.active !== false) && isProductVisibleForGroup(p, group)
+  );
+}
+
+export function getProductPercentForGroup(
+  product: ProductRate,
+  group: WorkerGroup,
+  fallbackPercent = DEFAULT_COMMISSION_PERCENT
+): number {
+  const specific = product.groupPercents?.[group];
+  if (typeof specific === 'number' && Number.isFinite(specific)) {
+    return specific;
+  }
+  if (typeof product.percent === 'number' && Number.isFinite(product.percent)) {
+    return product.percent;
+  }
+  return fallbackPercent;
 }
 
 export function normalizeWorkerGroup(value?: string): WorkerGroup {
@@ -111,12 +180,18 @@ export function getProductTypeLabel(value?: string, products?: ProductRate[]): s
 export function getProductRatePercent(
   productId: string | undefined,
   products: ProductRate[],
-  fallbackPercent: number
+  fallbackPercent: number,
+  group?: WorkerGroup
 ): number {
   if (productId) {
     const match = products.find((p) => p.id === productId);
-    if (match && Number.isFinite(match.percent)) {
-      return match.percent;
+    if (match) {
+      if (group) {
+        return getProductPercentForGroup(match, group, fallbackPercent);
+      }
+      if (Number.isFinite(match.percent)) {
+        return match.percent;
+      }
     }
   }
   return fallbackPercent;

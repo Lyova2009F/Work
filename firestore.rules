@@ -208,12 +208,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidGroupPercentMap(m) {
+      return m is map
+        && m.keys().hasOnly(['group_1', 'group_2'])
+        && (!('group_1' in m) || (m.group_1 is number && m.group_1 >= 0 && m.group_1 <= 100))
+        && (!('group_2' in m) || (m.group_2 is number && m.group_2 >= 0 && m.group_2 <= 100));
+    }
+
     function isValidProductRate(data) {
       return data.keys().hasAll(['name', 'category', 'percent', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'category', 'percent', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'category', 'percent', 'group', 'groupPercents', 'active', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.category is string && data.category.size() <= 60
         && data.percent is number && data.percent >= 0 && data.percent <= 100
+        && (!('group' in data) || data.group in ['all', 'group_1', 'group_2'])
+        && (!('groupPercents' in data) || isValidGroupPercentMap(data.groupPercents))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

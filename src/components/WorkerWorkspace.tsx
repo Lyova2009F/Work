@@ -14,7 +14,11 @@ import {
 import {
   Check,
   Clock,
+  FileText,
+  GraduationCap,
   LogOut,
+  MessageSquare,
+  PhoneCall,
   Plus,
   Search,
   Send,
@@ -29,7 +33,9 @@ import {
   FIELD_LIMITS,
   formatAMD,
   formatDateTime,
+  getProductPercentForGroup,
   getProductRatePercent,
+  getProductsForGroup,
   getProductTypeLabel,
   getWorkerGroupLabel,
   normalizeWorkerGroup,
@@ -390,8 +396,8 @@ export function WorkerWorkspace({
 
   const products = useMemo(() => resolveProducts(remoteProducts), [remoteProducts]);
   const activeProducts = useMemo(
-    () => products.filter((p) => p.active !== false),
-    [products]
+    () => getProductsForGroup(products, workerGroup),
+    [products, workerGroup]
   );
 
   const unreadChatCount = useMemo(() => {
@@ -526,7 +532,8 @@ export function WorkerWorkspace({
       const leadCommissionPercent = getProductRatePercent(
         leadDraft.productType,
         products,
-        commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
+        commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT,
+        workerGroup
       );
 
       const leadDoc = await addDoc(collection(db, 'leads'), {
@@ -605,78 +612,131 @@ export function WorkerWorkspace({
 
   return (
     <div className="min-h-screen bg-flashbak-canvas text-[#0F172A]">
-      {/* Top Bar Contract: 3 zones */}
+      {/* Top Bar: desktop 3-zone row; mobile compact brand row + full-width 5-tab bar */}
       <header className="bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0] sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-          <BrandMark />
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-6">
+          <div className="shrink-0">
+            <span className="md:hidden">
+              <BrandMark size="sm" />
+            </span>
+            <span className="hidden md:inline-flex">
+              <BrandMark />
+            </span>
+          </div>
 
-          <nav className="flex items-center gap-4 sm:gap-6 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveTab('calls')}
-              className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'calls'
-                  ? 'border-[#1D4ED8] text-[#0F172A]'
-                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Обзвон
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('leads')}
-              className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'leads'
-                  ? 'border-[#1D4ED8] text-[#0F172A]'
-                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Заявки ({leads.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('training')}
-              className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'training'
-                  ? 'border-[#1D4ED8] text-[#0F172A]'
-                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Обучение
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('templates')}
-              className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'templates'
-                  ? 'border-[#1D4ED8] text-[#0F172A]'
-                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Информация
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('chat')}
-              className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'chat'
-                  ? 'border-[#1D4ED8] text-[#0F172A]'
-                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Чат{unreadChatCount > 0 ? ` (+${unreadChatCount})` : ''}
-            </button>
+          <nav className="hidden md:flex items-center gap-6">
+            {(
+              [
+                { id: 'calls', label: 'Обзвон' },
+                { id: 'leads', label: `Заявки (${leads.length})` },
+                { id: 'training', label: 'Обучение' },
+                { id: 'templates', label: 'Информация' },
+                {
+                  id: 'chat',
+                  label: `Чат${unreadChatCount > 0 ? ` (+${unreadChatCount})` : ''}`,
+                },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === tab.id
+                    ? 'border-[#1D4ED8] text-[#0F172A]'
+                    : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </nav>
 
           <button
             type="button"
             onClick={() => onSwitchCode()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             Сменить код
           </button>
         </div>
+
+        {/* Dedicated mobile navigation row so nothing overlaps on phones */}
+        <nav
+          aria-label="Разделы кабинета"
+          className="md:hidden grid grid-cols-5 border-t border-[#E2E8F0] bg-white"
+        >
+          {(
+            [
+              { id: 'calls', label: 'Обзвон', shortLabel: 'Обзвон', icon: PhoneCall, badge: 0 },
+              {
+                id: 'leads',
+                label: 'Заявки',
+                shortLabel: 'Заявки',
+                icon: Send,
+                badge: leads.length,
+                badgeTone: 'neutral',
+              },
+              {
+                id: 'training',
+                label: 'Обучение',
+                shortLabel: 'Обучение',
+                icon: GraduationCap,
+                badge: 0,
+              },
+              {
+                id: 'templates',
+                label: 'Информация',
+                shortLabel: 'Инфо',
+                icon: FileText,
+                badge: 0,
+              },
+              {
+                id: 'chat',
+                label: 'Чат',
+                shortLabel: 'Чат',
+                icon: MessageSquare,
+                badge: unreadChatCount,
+                badgeTone: 'alert',
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 py-2.5 px-1 border-b-2 transition-colors min-w-0 ${
+                  active
+                    ? 'border-[#1D4ED8] text-[#1D4ED8] bg-[#EFF6FF]/50'
+                    : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                <span className="relative inline-flex">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {tab.badge > 0 && (
+                    <span
+                      className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-[15px] px-1 rounded-full text-[9px] font-mono font-bold tabular-nums flex items-center justify-center ${
+                        'badgeTone' in tab && tab.badgeTone === 'alert'
+                          ? 'bg-[#DC2626] text-white'
+                          : 'bg-[#E2E8F0] text-[#0F172A]'
+                      }`}
+                    >
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[11px] font-medium leading-none truncate max-w-full">
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -1138,7 +1198,11 @@ export function WorkerWorkspace({
                       >
                         <span className="truncate">{option.name}</span>
                         <span className="font-mono font-semibold tabular-nums shrink-0 opacity-80">
-                          {option.percent}%
+                          {getProductPercentForGroup(
+                            option,
+                            workerGroup,
+                            commissionSettings.defaultPercent ?? DEFAULT_COMMISSION_PERCENT
+                          )}%
                         </span>
                       </button>
                     );
