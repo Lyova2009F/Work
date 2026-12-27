@@ -4,12 +4,14 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   Check,
@@ -18,6 +20,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  GraduationCap,
   LogOut,
   MessageSquare,
   Percent,
@@ -41,16 +44,24 @@ import {
   formatAMD,
   formatDateTime,
   generateWorkerCode,
+  getProductTypeLabel,
+  getWorkerGroupLabel,
   hashAccessCode,
+  LEAD_PRODUCT_OPTIONS,
+  normalizeWorkerGroup,
+  WORKER_GROUPS,
   type CallRecord,
   type CallStatus,
   type ChatMessage,
   type CommissionSettings,
   type Lead,
   type LeadAdminStatus,
+  type LeadProductType,
   type Worker,
+  type WorkerGroup,
 } from '../types';
 import { exportLeadsToCSV, exportLeadsToExcel } from '../utils/exportLeads';
+import { AdminTrainingManager } from './AdminTrainingManager';
 import { BrandMark } from './BrandMark';
 import { ChatPanel } from './ChatPanel';
 
@@ -58,7 +69,7 @@ interface AdminDashboardProps {
   onSwitchCode: () => void;
 }
 
-type AdminSection = 'leads' | 'calls' | 'workers' | 'chat';
+type AdminSection = 'leads' | 'calls' | 'workers' | 'content' | 'chat';
 
 export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
   const [section, setSection] = useState<AdminSection>('leads');
@@ -73,12 +84,15 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
   // Filters
   const [leadStatusFilter, setLeadStatusFilter] = useState<'all' | LeadAdminStatus>('all');
+  const [leadProductFilter, setLeadProductFilter] = useState<'all' | LeadProductType>('all');
   const [leadWorkerFilter, setLeadWorkerFilter] = useState<string>('all');
   const [leadSearch, setLeadSearch] = useState('');
 
   const [callWorkerFilter, setCallWorkerFilter] = useState<string>('all');
   const [callStatusFilter, setCallStatusFilter] = useState<'all' | CallStatus>('all');
   const [callSearch, setCallSearch] = useState('');
+
+  const [workerGroupFilter, setWorkerGroupFilter] = useState<'all' | WorkerGroup>('all');
 
   // Chat selection
   const [chatWorkerId, setChatWorkerId] = useState<string>('');
@@ -97,6 +111,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     address: '',
     clientPhone: '',
     clientEmail: '',
+    productType: '' as LeadProductType | '',
     contactPreference: '',
     clientQuestions: '',
     adminStatus: 'new' as LeadAdminStatus,
@@ -122,6 +137,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
   // Add Worker form
   const [newWorkerName, setNewWorkerName] = useState('');
   const [newWorkerCode, setNewWorkerCode] = useState(() => generateWorkerCode(4));
+  const [newWorkerGroup, setNewWorkerGroup] = useState<WorkerGroup>('group_1');
   const [newWorkerUseDefault, setNewWorkerUseDefault] = useState(true);
   const [newWorkerCustomPercent, setNewWorkerCustomPercent] = useState('20');
   const [addingWorker, setAddingWorker] = useState(false);
@@ -132,6 +148,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
   const [editWorkerForm, setEditWorkerForm] = useState({
     name: '',
     codeHint: '',
+    workerGroup: 'group_1' as WorkerGroup,
     useDefaultPercent: true,
     customPercent: '20',
   });
@@ -268,6 +285,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     const q = leadSearch.trim().toLowerCase();
     return leads.filter((l) => {
       if (leadStatusFilter !== 'all' && l.adminStatus !== leadStatusFilter) return false;
+      if (leadProductFilter !== 'all' && l.productType !== leadProductFilter) return false;
       if (leadWorkerFilter !== 'all' && l.workerId !== leadWorkerFilter) return false;
       if (!q) return true;
       return (
@@ -275,10 +293,16 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
         l.address.toLowerCase().includes(q) ||
         l.clientPhone.toLowerCase().includes(q) ||
         l.clientEmail.toLowerCase().includes(q) ||
-        l.workerName.toLowerCase().includes(q)
+        l.workerName.toLowerCase().includes(q) ||
+        getProductTypeLabel(l.productType).toLowerCase().includes(q)
       );
     });
-  }, [leads, leadStatusFilter, leadWorkerFilter, leadSearch]);
+  }, [leads, leadStatusFilter, leadProductFilter, leadWorkerFilter, leadSearch]);
+
+  const filteredWorkers = useMemo(() => {
+    if (workerGroupFilter === 'all') return workers;
+    return workers.filter((w) => normalizeWorkerGroup(w.workerGroup) === workerGroupFilter);
+  }, [workers, workerGroupFilter]);
 
   const filteredCalls = useMemo(() => {
     const q = callSearch.trim().toLowerCase();
@@ -352,6 +376,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
       address: lead.address,
       clientPhone: lead.clientPhone,
       clientEmail: lead.clientEmail,
+      productType: lead.productType || '',
       contactPreference: lead.contactPreference,
       clientQuestions: lead.clientQuestions,
       adminStatus: lead.adminStatus,
@@ -384,6 +409,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
         address: clampText(editLeadForm.address, FIELD_LIMITS.addressMax),
         clientPhone: clampText(editLeadForm.clientPhone, FIELD_LIMITS.clientPhoneMax),
         clientEmail: clampText(editLeadForm.clientEmail, FIELD_LIMITS.clientEmailMax),
+        productType: editLeadForm.productType,
         contactPreference: clampText(
           editLeadForm.contactPreference,
           FIELD_LIMITS.contactPreferenceMax
@@ -502,6 +528,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
         name,
         codeHint: code,
         active: true,
+        workerGroup: newWorkerGroup,
         useDefaultPercent: newWorkerUseDefault,
         customPercent: newWorkerUseDefault ? commissionSettings.defaultPercent : customPercent,
         createdAt: serverTimestamp(),
@@ -511,6 +538,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
       await setDoc(doc(db, 'accessGrants', codeHash), {
         workerId: workerRef.id,
         workerName: name,
+        workerGroup: newWorkerGroup,
         active: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -518,8 +546,11 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
       setNewWorkerName('');
       setNewWorkerCode(generateWorkerCode(4));
+      setNewWorkerGroup('group_1');
       setNewWorkerUseDefault(true);
-      showToast(`Сотрудник «${name}» добавлен (код: ${code})`);
+      showToast(
+        `Сотрудник «${name}» добавлен (${getWorkerGroupLabel(newWorkerGroup)}, код: ${code})`
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'workers / accessGrants');
     } finally {
@@ -581,6 +612,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
       await updateDoc(doc(db, 'workers', editingWorker.id), {
         name,
         codeHint: nextCode,
+        workerGroup: editWorkerForm.workerGroup,
         useDefaultPercent: editWorkerForm.useDefaultPercent,
         customPercent: editWorkerForm.useDefaultPercent
           ? commissionSettings.defaultPercent
@@ -593,6 +625,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
         await setDoc(doc(db, 'accessGrants', newHash), {
           workerId: editingWorker.id,
           workerName: name,
+          workerGroup: editWorkerForm.workerGroup,
           active: editingWorker.active,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -600,8 +633,27 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
       } else {
         await updateDoc(doc(db, 'accessGrants', newHash), {
           workerName: name,
+          workerGroup: editWorkerForm.workerGroup,
           updatedAt: serverTimestamp(),
         });
+      }
+
+      // Sync active sessions for this worker so group changes take effect immediately
+      const sessionsSnap = await getDocs(
+        query(collection(db, 'workerSessions'), where('workerId', '==', editingWorker.id))
+      );
+      if (oldHash !== newHash) {
+        await Promise.all(sessionsSnap.docs.map((s) => deleteDoc(s.ref)));
+      } else {
+        await Promise.all(
+          sessionsSnap.docs.map((s) =>
+            updateDoc(s.ref, {
+              workerName: name,
+              workerGroup: editWorkerForm.workerGroup,
+              updatedAt: serverTimestamp(),
+            })
+          )
+        );
       }
 
       setEditingWorker(null);
@@ -615,9 +667,16 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
     try {
       const codeHash = await hashAccessCode(worker.codeHint);
       await deleteDoc(doc(db, 'accessGrants', codeHash));
+
+      // Revoke all active sessions so the worker is logged out immediately
+      const sessionsSnap = await getDocs(
+        query(collection(db, 'workerSessions'), where('workerId', '==', worker.id))
+      );
+      await Promise.all(sessionsSnap.docs.map((s) => deleteDoc(s.ref)));
+
       await deleteDoc(doc(db, 'workers', worker.id));
       setConfirmDeleteWorkerId(null);
-      showToast(`Сотрудник «${worker.name}» удалён`);
+      showToast(`Код «${worker.codeHint}» (${worker.name}) удалён — вход заблокирован`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `workers/${worker.id}`);
     }
@@ -667,7 +726,8 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
   const navItems: { id: AdminSection; label: string; icon: typeof Wallet; badge?: number }[] = [
     { id: 'leads', label: 'Заявки и оплаты', icon: Wallet, badge: leadStats.newCount },
     { id: 'calls', label: 'Журнал обзвона', icon: PhoneCall },
-    { id: 'workers', label: 'Рабочие и процент', icon: Users },
+    { id: 'workers', label: 'Рабочие и коды', icon: Users },
+    { id: 'content', label: 'Обучение и шаблоны', icon: GraduationCap },
     { id: 'chat', label: 'Сообщения рабочим', icon: MessageSquare, badge: unreadMessagesCount },
   ];
 
@@ -843,7 +903,20 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                     ))}
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-wrap">
+                    <select
+                      value={leadProductFilter}
+                      onChange={(e) => setLeadProductFilter(e.target.value as 'all' | LeadProductType)}
+                      className="px-3 py-1.5 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#1D4ED8]"
+                    >
+                      <option value="all">Все продукты</option>
+                      {LEAD_PRODUCT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+
                     <select
                       value={leadWorkerFilter}
                       onChange={(e) => setLeadWorkerFilter(e.target.value)}
@@ -857,7 +930,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                       ))}
                     </select>
 
-                    <div className="relative w-full sm:w-60">
+                    <div className="relative w-full sm:w-56">
                       <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
@@ -986,6 +1059,14 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[#334155]">
+                          {lead.productType && (
+                            <span>
+                              Желает приобрести:{' '}
+                              <strong className="text-[#1D4ED8]">
+                                {getProductTypeLabel(lead.productType)}
+                              </strong>
+                            </span>
+                          )}
                           <span>
                             Телефон: <strong className="font-mono">{lead.clientPhone || 'не указан'}</strong>
                           </span>
@@ -1239,7 +1320,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                   Добавить нового рабочего и выдать личный код
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-[#475569] mb-1">
                       Имя сотрудника *
@@ -1277,6 +1358,23 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                         Новый
                       </button>
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569] mb-1">
+                      Группа обучения *
+                    </label>
+                    <select
+                      value={newWorkerGroup}
+                      onChange={(e) => setNewWorkerGroup(e.target.value as WorkerGroup)}
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                    >
+                      {WORKER_GROUPS.map((g) => (
+                        <option key={g.value} value={g.value}>
+                          {g.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div>
@@ -1326,23 +1424,54 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
 
               {/* Workers Table */}
               <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E2E8F0]">
+                <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <h2 className="text-base font-semibold text-[#0F172A]">
-                    Список рабочих ({workers.length})
+                    Список рабочих и кодов ({filteredWorkers.length})
                   </h2>
+                  <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg overflow-x-auto">
+                    {(
+                      [
+                        ['all', `Все (${workers.length})`],
+                        [
+                          'group_1',
+                          `Группа 1 (${workers.filter((w) => normalizeWorkerGroup(w.workerGroup) === 'group_1').length})`,
+                        ],
+                        [
+                          'group_2',
+                          `Группа 2 (${workers.filter((w) => normalizeWorkerGroup(w.workerGroup) === 'group_2').length})`,
+                        ],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setWorkerGroupFilter(val)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          workerGroupFilter === val
+                            ? 'bg-white text-[#0F172A] shadow-sm'
+                            : 'text-[#475569] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {workers.length === 0 ? (
+                {filteredWorkers.length === 0 ? (
                   <div className="p-10 text-center text-sm text-[#64748B]">
-                    Рабочих пока нет. Добавьте первого сотрудника в форме выше, чтобы выдать ему личный код.
+                    {workers.length === 0
+                      ? 'Рабочих пока нет. Добавьте первого сотрудника в форме выше, чтобы выдать ему личный код.'
+                      : 'В этой группе пока нет сотрудников.'}
                   </div>
                 ) : (
                   <div className="divide-y divide-[#E2E8F0]">
-                    {workers.map((w) => {
+                    {filteredWorkers.map((w) => {
                       const wCalls = calls.filter((c) => c.workerId === w.id);
                       const wLeads = leads.filter((l) => l.workerId === w.id);
                       const wPaid = wLeads.filter((l) => l.adminStatus === 'paid');
                       const wEarned = wPaid.reduce((s, l) => s + (l.workerEarning || 0), 0);
+                      const wGroup = normalizeWorkerGroup(w.workerGroup);
                       const effectiveRate = w.useDefaultPercent
                         ? `${commissionSettings.defaultPercent}% (общая)`
                         : `${w.customPercent}% (личная)`;
@@ -1356,10 +1485,14 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                             <div className="flex flex-wrap items-center gap-2.5">
                               <span className="text-sm font-bold text-[#0F172A]">{w.name}</span>
                               <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                              <span className="text-xs font-semibold text-[#1D4ED8]">
+                                {getWorkerGroupLabel(wGroup)}
+                              </span>
+                              <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
                               <button
                                 type="button"
                                 onClick={() => handleCopyCode(w.codeHint)}
-                                className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-[#1D4ED8] hover:underline"
+                                className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-[#0F172A] hover:text-[#1D4ED8] hover:underline"
                                 title="Нажмите, чтобы скопировать код"
                               >
                                 Код: {w.codeHint}
@@ -1410,6 +1543,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                                 setEditWorkerForm({
                                   name: w.name,
                                   codeHint: w.codeHint,
+                                  workerGroup: wGroup,
                                   useDefaultPercent: w.useDefaultPercent,
                                   customPercent: String(w.customPercent),
                                 });
@@ -1434,9 +1568,9 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteWorker(w)}
-                                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#DC2626] rounded-lg"
+                                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#DC2626] rounded-lg whitespace-nowrap"
                                 >
-                                  Удалить
+                                  Удалить код
                                 </button>
                                 <button
                                   type="button"
@@ -1450,10 +1584,11 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteWorkerId(w.id)}
-                                aria-label="Удалить сотрудника"
-                                className="p-1.5 text-[#94A3B8] hover:text-[#B91C1C]"
+                                title="Удалить код — сотрудник больше не сможет войти"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-lg transition-colors whitespace-nowrap"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Удалить код
                               </button>
                             )}
                           </div>
@@ -1466,7 +1601,10 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
             </div>
           )}
 
-          {/* SECTION 4: CHAT WITH WORKERS */}
+          {/* SECTION 4: TRAINING VIDEOS & TEMPLATES */}
+          {section === 'content' && <AdminTrainingManager onToast={showToast} />}
+
+          {/* SECTION 5: CHAT WITH WORKERS */}
           {section === 'chat' && (
             <ChatPanel
               role="admin"
@@ -1655,6 +1793,29 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                     className="w-full px-3 py-2 text-sm border border-[#CBD5E1] rounded-lg"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#475569] mb-1">
+                  Что желает приобрести клиент
+                </label>
+                <select
+                  value={editLeadForm.productType}
+                  onChange={(e) =>
+                    setEditLeadForm((f) => ({
+                      ...f,
+                      productType: e.target.value as LeadProductType | '',
+                    }))
+                  }
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg"
+                >
+                  <option value="">Не указано</option>
+                  {LEAD_PRODUCT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -1917,6 +2078,28 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
                   }
                   className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#CBD5E1] rounded-lg"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#475569] mb-1">
+                  Группа обучения *
+                </label>
+                <select
+                  value={editWorkerForm.workerGroup}
+                  onChange={(e) =>
+                    setEditWorkerForm((f) => ({
+                      ...f,
+                      workerGroup: e.target.value as WorkerGroup,
+                    }))
+                  }
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg"
+                >
+                  {WORKER_GROUPS.map((g) => (
+                    <option key={g.value} value={g.value}>
+                      {g.label} — {g.description}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="space-y-2">

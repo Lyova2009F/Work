@@ -15,6 +15,10 @@ service cloud.firestore {
       return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
     }
 
+    function isValidVideoUrl(url) {
+      return url is string && url.size() <= 500 && (url == '' || url.matches('^https?://.*'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -39,11 +43,20 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/workerSessions/$(request.auth.uid)).data.workerId;
     }
 
-    function isWorkerOwner(workerId) {
+    function isWorkerActive() {
       return hasWorkerSession()
-        && currentWorkerId() == workerId
-        && exists(/databases/$(database)/documents/workers/$(workerId))
-        && get(/databases/$(database)/documents/workers/$(workerId)).data.active == true;
+        && exists(/databases/$(database)/documents/workers/$(currentWorkerId()))
+        && get(/databases/$(database)/documents/workers/$(currentWorkerId())).data.active == true;
+    }
+
+    function isWorkerOwner(workerId) {
+      return isWorkerActive() && currentWorkerId() == workerId;
+    }
+
+    function workerMatchesGroup(groupId) {
+      return ('workerGroup' in get(/databases/$(database)/documents/workers/$(currentWorkerId())).data
+        ? get(/databases/$(database)/documents/workers/$(currentWorkerId())).data.workerGroup
+        : 'group_1') == groupId;
     }
 
     // Validation Blueprints (Pillar 2)
@@ -66,32 +79,35 @@ service cloud.firestore {
 
     function isValidWorker(data) {
       return data.keys().hasAll(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'workerGroup', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.codeHint is string && data.codeHint.size() >= 2 && data.codeHint.size() <= 32
         && data.active is bool
         && data.useDefaultPercent is bool
         && data.customPercent is number && data.customPercent >= 0 && data.customPercent <= 100
+        && (!('workerGroup' in data) || data.workerGroup in ['group_1', 'group_2'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidAccessGrant(data) {
       return data.keys().hasAll(['workerId', 'workerName', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['workerId', 'workerName', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['workerId', 'workerName', 'active', 'workerGroup', 'createdAt', 'updatedAt'])
         && isValidId(data.workerId)
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 80
         && data.active is bool
+        && (!('workerGroup' in data) || data.workerGroup in ['group_1', 'group_2'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorkerSession(data) {
+    function isValidWorkerSession(data, expectedUid) {
       return data.keys().hasAll(['uid', 'workerId', 'workerName', 'codeHash', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'workerId', 'workerName', 'codeHash', 'updatedAt'])
-        && data.uid == request.auth.uid
+        && data.keys().hasOnly(['uid', 'workerId', 'workerName', 'workerGroup', 'codeHash', 'updatedAt'])
+        && data.uid == expectedUid
         && isValidId(data.workerId)
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 80
+        && (!('workerGroup' in data) || data.workerGroup in ['group_1', 'group_2'])
         && isValidCodeHash(data.codeHash)
         && data.updatedAt is timestamp;
     }
@@ -120,8 +136,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'workerId', 'workerName', 'callId', 'organization', 'address',
           'clientPhone', 'clientEmail', 'contactPreference', 'clientQuestions',
-          'adminStatus', 'checkAmount', 'commissionPercent', 'workerEarning',
-          'adminNote', 'createdAt', 'updatedAt'
+          'productType', 'adminStatus', 'checkAmount', 'commissionPercent',
+          'workerEarning', 'adminNote', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.workerId)
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 80
@@ -132,6 +148,7 @@ service cloud.firestore {
         && data.clientEmail is string && data.clientEmail.size() <= 160
         && data.contactPreference is string && data.contactPreference.size() <= 300
         && data.clientQuestions is string && data.clientQuestions.size() <= 1000
+        && (!('productType' in data) || data.productType in ['', 'telegram_bot', 'web_platform', 'mobile_app', 'game_2d'])
         && data.adminStatus in ['new', 'in_progress', 'paid', 'refused']
         && data.checkAmount is number && data.checkAmount >= 0 && data.checkAmount <= 1000000000
         && data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 100
@@ -151,6 +168,36 @@ service cloud.firestore {
         && data.readByAdmin is bool
         && data.readByWorker is bool
         && data.createdAt is timestamp;
+    }
+
+    function isValidTrainingGroup(data) {
+      return data.keys().hasAll([
+          'groupTitle', 'video1Title', 'video1Url', 'video1Description',
+          'video2Title', 'video2Url', 'video2Description', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'groupTitle', 'video1Title', 'video1Url', 'video1Description',
+          'video2Title', 'video2Url', 'video2Description', 'updatedAt'
+        ])
+        && data.groupTitle is string && data.groupTitle.size() >= 1 && data.groupTitle.size() <= 80
+        && data.video1Title is string && data.video1Title.size() <= 120
+        && isValidVideoUrl(data.video1Url)
+        && data.video1Description is string && data.video1Description.size() <= 600
+        && data.video2Title is string && data.video2Title.size() <= 120
+        && isValidVideoUrl(data.video2Url)
+        && data.video2Description is string && data.video2Description.size() <= 600
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTextTemplate(data) {
+      return data.keys().hasAll(['title', 'category', 'content', 'audience', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'content', 'audience', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category is string && data.category.size() <= 60
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 3000
+        && data.audience in ['all', 'group_1', 'group_2']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // 1. Admins
@@ -187,7 +234,7 @@ service cloud.firestore {
       allow update: if isAdmin() && isValidId(workerId) && isValidWorker(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'codeHint', 'active', 'useDefaultPercent', 'customPercent', 'workerGroup', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(workerId);
     }
 
@@ -206,7 +253,7 @@ service cloud.firestore {
         && incoming().workerId == existing().workerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['workerName', 'active', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['workerName', 'active', 'workerGroup', 'updatedAt']);
       allow delete: if isAdmin() && isValidCodeHash(codeHash);
     }
 
@@ -214,14 +261,47 @@ service cloud.firestore {
     match /workerSessions/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create, update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
-        && isValidWorkerSession(incoming())
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
+        && isValidWorkerSession(incoming(), userId)
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/accessGrants/$(incoming().codeHash))
         && get(/databases/$(database)/documents/accessGrants/$(incoming().codeHash)).data.active == true
         && get(/databases/$(database)/documents/accessGrants/$(incoming().codeHash)).data.workerId == incoming().workerId
         && exists(/databases/$(database)/documents/workers/$(incoming().workerId))
-        && get(/databases/$(database)/documents/workers/$(incoming().workerId)).data.active == true;
+        && get(/databases/$(database)/documents/workers/$(incoming().workerId)).data.active == true
+        && (
+          !('workerGroup' in incoming())
+          || incoming().workerGroup == (
+            'workerGroup' in get(/databases/$(database)/documents/workers/$(incoming().workerId)).data
+              ? get(/databases/$(database)/documents/workers/$(incoming().workerId)).data.workerGroup
+              : 'group_1'
+          )
+        );
+      allow update: if isSignedIn() && isValidId(userId) && isValidWorkerSession(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (
+          (
+            request.auth.uid == userId
+            && exists(/databases/$(database)/documents/accessGrants/$(incoming().codeHash))
+            && get(/databases/$(database)/documents/accessGrants/$(incoming().codeHash)).data.active == true
+            && get(/databases/$(database)/documents/accessGrants/$(incoming().codeHash)).data.workerId == incoming().workerId
+            && exists(/databases/$(database)/documents/workers/$(incoming().workerId))
+            && get(/databases/$(database)/documents/workers/$(incoming().workerId)).data.active == true
+            && (
+              !('workerGroup' in incoming())
+              || incoming().workerGroup == (
+                'workerGroup' in get(/databases/$(database)/documents/workers/$(incoming().workerId)).data
+                  ? get(/databases/$(database)/documents/workers/$(incoming().workerId)).data.workerGroup
+                  : 'group_1'
+              )
+            )
+          ) || (
+            isAdmin()
+            && incoming().workerId == existing().workerId
+            && incoming().codeHash == existing().codeHash
+            && incoming().diff(existing()).affectedKeys().hasOnly(['workerName', 'workerGroup', 'updatedAt'])
+          )
+        );
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
     }
 
@@ -260,6 +340,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isWorkerOwner(incoming().workerId)
+            && incoming().contactPreference.size() >= 1
             && incoming().adminStatus == 'new'
             && incoming().checkAmount == 0
             && incoming().workerEarning == 0
@@ -275,6 +356,7 @@ service cloud.firestore {
           (
             isWorkerOwner(existing().workerId)
             && existing().adminStatus in ['new', 'in_progress']
+            && incoming().contactPreference.size() >= 1
             && incoming().adminStatus == existing().adminStatus
             && incoming().checkAmount == existing().checkAmount
             && incoming().commissionPercent == existing().commissionPercent
@@ -282,7 +364,7 @@ service cloud.firestore {
             && incoming().adminNote == existing().adminNote
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'organization', 'address', 'clientPhone', 'clientEmail',
-              'contactPreference', 'clientQuestions', 'updatedAt'
+              'contactPreference', 'clientQuestions', 'productType', 'updatedAt'
             ])
           )
         );
@@ -311,6 +393,37 @@ service cloud.firestore {
           (isWorkerOwner(existing().workerId) && incoming().diff(existing()).affectedKeys().hasOnly(['readByWorker']))
         );
       allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    // 9. Training Groups (Strictly 2 videos per group, isolated by workerGroup)
+    match /trainingGroups/{groupId} {
+      allow get: if groupId in ['group_1', 'group_2']
+        && (isAdmin() || (isWorkerActive() && workerMatchesGroup(groupId)));
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && groupId in ['group_1', 'group_2']
+        && isValidTrainingGroup(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 10. Copyable Client Text Templates
+    match /templates/{templateId} {
+      allow get: if isValidId(templateId)
+        && (isAdmin() || (isWorkerActive() && (existing().audience == 'all' || workerMatchesGroup(existing().audience))));
+      allow list: if isAdmin()
+        || (isWorkerActive() && (resource.data.audience == 'all' || workerMatchesGroup(resource.data.audience)));
+      allow create: if isAdmin()
+        && isValidId(templateId)
+        && isValidTextTemplate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(templateId)
+        && isValidTextTemplate(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(templateId);
     }
   }
 }

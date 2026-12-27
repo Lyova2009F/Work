@@ -7,7 +7,9 @@ import {
   ADMIN_ACCESS_CODE,
   DEFAULT_COMMISSION_PERCENT,
   hashAccessCode,
+  normalizeWorkerGroup,
   type RoleMode,
+  type WorkerGroup,
 } from '../types';
 import { BrandMark } from './BrandMark';
 
@@ -15,15 +17,17 @@ export interface ActiveSessionState {
   role: RoleMode;
   workerId?: string;
   workerName?: string;
+  workerGroup?: WorkerGroup;
 }
 
 interface AuthGateProps {
   user: User | null;
   authReady: boolean;
+  notice?: string;
   onUnlock: (session: ActiveSessionState) => void;
 }
 
-export function AuthGate({ user, authReady, onUnlock }: AuthGateProps) {
+export function AuthGate({ user, authReady, notice = '', onUnlock }: AuthGateProps) {
   const [code, setCode] = useState('');
   const [showCode, setShowCode] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -152,6 +156,7 @@ export function AuthGate({ user, authReady, onUnlock }: AuthGateProps) {
       const grantData = grantSnap.data() as {
         workerId: string;
         workerName: string;
+        workerGroup?: string;
         active: boolean;
       };
 
@@ -161,11 +166,14 @@ export function AuthGate({ user, authReady, onUnlock }: AuthGateProps) {
         return;
       }
 
+      const workerGroup = normalizeWorkerGroup(grantData.workerGroup);
+
       try {
         await setDoc(doc(db, 'workerSessions', activeUser.uid), {
           uid: activeUser.uid,
           workerId: grantData.workerId,
           workerName: grantData.workerName,
+          workerGroup,
           codeHash,
           updatedAt: serverTimestamp(),
         });
@@ -177,6 +185,7 @@ export function AuthGate({ user, authReady, onUnlock }: AuthGateProps) {
         role: 'worker',
         workerId: grantData.workerId,
         workerName: grantData.workerName,
+        workerGroup,
       });
     } finally {
       setLoading(false);
@@ -250,9 +259,9 @@ export function AuthGate({ user, authReady, onUnlock }: AuthGateProps) {
             </div>
           </div>
 
-          {error && (
+          {(error || notice) && (
             <div className="p-3 text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl leading-relaxed">
-              {error}
+              {error || notice}
             </div>
           )}
 

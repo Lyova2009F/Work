@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   addDoc,
   collection,
@@ -21,29 +21,40 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   clampText,
   DEFAULT_COMMISSION_PERCENT,
   FIELD_LIMITS,
   formatAMD,
   formatDateTime,
+  getProductTypeLabel,
+  getWorkerGroupLabel,
+  LEAD_PRODUCT_OPTIONS,
+  normalizeWorkerGroup,
   type CallRecord,
   type CallStatus,
   type ChatMessage,
   type CommissionSettings,
   type Lead,
+  type LeadProductType,
+  type TextTemplate,
+  type TrainingGroupDoc,
+  type WorkerGroup,
 } from '../types';
 import { BrandMark } from './BrandMark';
 import { ChatPanel } from './ChatPanel';
+import { TemplatesSection } from './TemplatesSection';
+import { TrainingSection } from './TrainingSection';
 
 interface WorkerWorkspaceProps {
   workerId: string;
   workerName: string;
-  onSwitchCode: () => void;
+  initialWorkerGroup: WorkerGroup;
+  onSwitchCode: (notice?: string) => void;
 }
 
-type WorkerTab = 'calls' | 'leads' | 'chat';
+type WorkerTab = 'calls' | 'leads' | 'training' | 'templates' | 'chat';
 
 interface LeadDraft {
   callId: string;
@@ -51,6 +62,7 @@ interface LeadDraft {
   address: string;
   clientPhone: string;
   clientEmail: string;
+  productType: LeadProductType | '';
   contactPreference: string;
   clientQuestions: string;
 }
@@ -61,24 +73,49 @@ const EMPTY_LEAD_DRAFT: LeadDraft = {
   address: '',
   clientPhone: '',
   clientEmail: '',
+  productType: '',
   contactPreference: '',
   clientQuestions: '',
 };
 
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code ?? '';
+  const message = (err as { message?: string })?.message ?? '';
+  return code === 'permission-denied' || message.includes('Missing or insufficient permissions');
+}
+
 export function WorkerWorkspace({
   workerId,
   workerName,
+  initialWorkerGroup,
   onSwitchCode,
 }: WorkerWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<WorkerTab>('calls');
+  const [workerGroup, setWorkerGroup] = useState<WorkerGroup>(initialWorkerGroup);
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [training, setTraining] = useState<TrainingGroupDoc | null>(null);
+  const [loadingTraining, setLoadingTraining] = useState(true);
+  const [templates, setTemplates] = useState<TextTemplate[]>([]);
+  const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [commissionSettings, setCommissionSettings] = useState<CommissionSettings>({
     defaultPercent: DEFAULT_COMMISSION_PERCENT,
     currency: 'AMD',
   });
   const [loadingData, setLoadingData] = useState(true);
+
+  const revokedRef = useRef(false);
+  const onSwitchCodeRef = useRef(onSwitchCode);
+  onSwitchCodeRef.current = onSwitchCode;
+
+  const handleRevoked = () => {
+    if (revokedRef.current) return;
+    revokedRef.current = true;
+    onSwitchCodeRef.current(
+      'Ваш код доступа был удалён или отключён администратором.'
+    );
+  };
 
   // Add call form
   const [addressInput, setAddressInput] = useState('');
@@ -93,9 +130,45 @@ export function WorkerWorkspace({
   // Send lead modal
   const [leadModalOpen, setLeadModalOpen] = useState(false);
   const [leadDraft, setLeadDraft] = useState<LeadDraft>(EMPTY_LEAD_DRAFT);
+  const [leadError, setLeadError] = useState('');
   const [sendingLead, setSendingLead] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
+  // Monitor session doc so admin deletion/group change takes effect immediately
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+
+    const unsubSession = onSnapshot(
+      doc(db, 'workerSessions', uid),
+      (snap) => {
+        if (!snap.exists()) {
+          handleRevoked();
+          return;
+        }
+        const data = snap.data() as { workerGroup?: string; workerId?: string };
+        if (data.workerId && data.workerId !== workerId) {
+          handleRevoked();
+          return;
+        }
+        const nextGroup = normalizeWorkerGroup(data.workerGroup);
+        setWorkerGroup((prev) => (prev === nextGroup ? prev : nextGroup));
+      },
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          handleRevoked();
+          return;
+        }
+        handleFirestoreError(err, OperationType.GET, `workerSessions/${uid}`);
+      }
+    );
+
+    return () => {
+      unsubSession();
+    };
+  }, [workerId]);
+
+  // Subscribe to core worker collections
   useEffect(() => {
     const callsQuery = query(
       collection(db, 'calls'),
@@ -110,12 +183,20 @@ export function WorkerWorkspace({
           ...(d.data() as Omit<CallRecord, 'id'>),
         }));
         list.sort(
-          (a, b) => (b.createdAt?.toMillis() ?? Date.now()) - (a.createdAt?.toMillis() ?? Date.now())
+          (a, b) =>
+            (b.createdAt?.toMillis() ?? Date.now()) -
+            (a.createdAt?.toMillis() ?? Date.now())
         );
         setCalls(list);
         setLoadingData(false);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'calls')
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          handleRevoked();
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'calls');
+      }
     );
 
     const leadsQuery = query(
@@ -131,11 +212,19 @@ export function WorkerWorkspace({
           ...(d.data() as Omit<Lead, 'id'>),
         }));
         list.sort(
-          (a, b) => (b.createdAt?.toMillis() ?? Date.now()) - (a.createdAt?.toMillis() ?? Date.now())
+          (a, b) =>
+            (b.createdAt?.toMillis() ?? Date.now()) -
+            (a.createdAt?.toMillis() ?? Date.now())
         );
         setLeads(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'leads')
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          handleRevoked();
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'leads');
+      }
     );
 
     const messagesQuery = query(
@@ -152,7 +241,13 @@ export function WorkerWorkspace({
         }));
         setMessages(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'messages')
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          handleRevoked();
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'messages');
+      }
     );
 
     const unsubSettings = onSnapshot(
@@ -162,7 +257,13 @@ export function WorkerWorkspace({
           setCommissionSettings(snap.data() as CommissionSettings);
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, 'settings/commission')
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          handleRevoked();
+          return;
+        }
+        handleFirestoreError(err, OperationType.GET, 'settings/commission');
+      }
     );
 
     return () => {
@@ -172,6 +273,61 @@ export function WorkerWorkspace({
       unsubSettings();
     };
   }, [workerId]);
+
+  // Subscribe to group-specific training videos and templates
+  useEffect(() => {
+    setLoadingTraining(true);
+    setLoadingTemplates(true);
+
+    const unsubTraining = onSnapshot(
+      doc(db, 'trainingGroups', workerGroup),
+      (snap) => {
+        setTraining(snap.exists() ? (snap.data() as TrainingGroupDoc) : null);
+        setLoadingTraining(false);
+      },
+      (err) => {
+        setLoadingTraining(false);
+        if (isPermissionDeniedError(err)) {
+          setTraining(null);
+          return;
+        }
+        handleFirestoreError(err, OperationType.GET, `trainingGroups/${workerGroup}`);
+      }
+    );
+
+    const templatesQuery = query(
+      collection(db, 'templates'),
+      where('audience', 'in', ['all', workerGroup]),
+      limit(100)
+    );
+    const unsubTemplates = onSnapshot(
+      templatesQuery,
+      (snap) => {
+        const list: TextTemplate[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<TextTemplate, 'id'>),
+        }));
+        list.sort(
+          (a, b) => (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0)
+        );
+        setTemplates(list);
+        setLoadingTemplates(false);
+      },
+      (err) => {
+        setLoadingTemplates(false);
+        if (isPermissionDeniedError(err)) {
+          setTemplates([]);
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'templates');
+      }
+    );
+
+    return () => {
+      unsubTraining();
+      unsubTemplates();
+    };
+  }, [workerGroup]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -238,6 +394,10 @@ export function WorkerWorkspace({
       setNotesInput('');
       showToast('Контакт добавлен в журнал обзвона');
     } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleRevoked();
+        return;
+      }
       handleFirestoreError(err, OperationType.CREATE, 'calls');
     } finally {
       setAddingCall(false);
@@ -251,6 +411,10 @@ export function WorkerWorkspace({
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleRevoked();
+        return;
+      }
       handleFirestoreError(err, OperationType.UPDATE, `calls/${callItem.id}`);
     }
   };
@@ -259,11 +423,16 @@ export function WorkerWorkspace({
     try {
       await deleteDoc(doc(db, 'calls', callId));
     } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleRevoked();
+        return;
+      }
       handleFirestoreError(err, OperationType.DELETE, `calls/${callId}`);
     }
   };
 
   const openLeadModalFromCall = (callItem?: CallRecord) => {
+    setLeadError('');
     if (callItem) {
       setLeadDraft({
         callId: callItem.id,
@@ -271,6 +440,7 @@ export function WorkerWorkspace({
         address: callItem.address,
         clientPhone: '',
         clientEmail: '',
+        productType: '',
         contactPreference: '',
         clientQuestions: callItem.notes,
       });
@@ -282,6 +452,17 @@ export function WorkerWorkspace({
 
   const handleSubmitLead = async (e: FormEvent) => {
     e.preventDefault();
+    const contactPreference = clampText(
+      leadDraft.contactPreference,
+      FIELD_LIMITS.contactPreferenceMax
+    );
+
+    if (!contactPreference) {
+      setLeadError('Обязательно укажите, как именно админ должен связаться с покупателем.');
+      return;
+    }
+
+    setLeadError('');
     setSendingLead(true);
     try {
       const leadDoc = await addDoc(collection(db, 'leads'), {
@@ -292,7 +473,8 @@ export function WorkerWorkspace({
         address: clampText(leadDraft.address, FIELD_LIMITS.addressMax),
         clientPhone: clampText(leadDraft.clientPhone, FIELD_LIMITS.clientPhoneMax),
         clientEmail: clampText(leadDraft.clientEmail, FIELD_LIMITS.clientEmailMax),
-        contactPreference: clampText(leadDraft.contactPreference, FIELD_LIMITS.contactPreferenceMax),
+        productType: leadDraft.productType,
+        contactPreference,
         clientQuestions: clampText(leadDraft.clientQuestions, FIELD_LIMITS.clientQuestionsMax),
         adminStatus: 'new',
         checkAmount: 0,
@@ -315,6 +497,10 @@ export function WorkerWorkspace({
       setLeadDraft(EMPTY_LEAD_DRAFT);
       showToast('Заявка отправлена администратору');
     } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        handleRevoked();
+        return;
+      }
       handleFirestoreError(err, OperationType.CREATE, 'leads');
     } finally {
       setSendingLead(false);
@@ -357,10 +543,10 @@ export function WorkerWorkspace({
     <div className="min-h-screen bg-flashbak-canvas text-[#0F172A]">
       {/* Top Bar Contract: 3 zones */}
       <header className="bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0] sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
           <BrandMark />
 
-          <nav className="flex items-center gap-5 sm:gap-7 overflow-x-auto">
+          <nav className="flex items-center gap-4 sm:gap-6 overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveTab('calls')}
@@ -370,7 +556,7 @@ export function WorkerWorkspace({
                   : 'border-transparent text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              Обзвон организаций
+              Обзвон
             </button>
             <button
               type="button"
@@ -381,7 +567,29 @@ export function WorkerWorkspace({
                   : 'border-transparent text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              Мои заявки ({leads.length})
+              Заявки ({leads.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('training')}
+              className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'training'
+                  ? 'border-[#1D4ED8] text-[#0F172A]'
+                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              Обучение
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('templates')}
+              className={`text-sm font-medium py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'templates'
+                  ? 'border-[#1D4ED8] text-[#0F172A]'
+                  : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              Информация
             </button>
             <button
               type="button"
@@ -392,13 +600,13 @@ export function WorkerWorkspace({
                   : 'border-transparent text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              Чат с админом{unreadChatCount > 0 ? ` (+${unreadChatCount})` : ''}
+              Чат{unreadChatCount > 0 ? ` (+${unreadChatCount})` : ''}
             </button>
           </nav>
 
           <button
             type="button"
-            onClick={onSwitchCode}
+            onClick={() => onSwitchCode()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -415,7 +623,11 @@ export function WorkerWorkspace({
               Сотрудник: {workerName}
             </h1>
             <p className="text-sm text-[#475569] mt-0.5">
-              Базовая ставка комиссии: <span className="font-mono font-semibold text-[#0F172A] tabular-nums">{commissionSettings.defaultPercent}%</span> от оплаченных чеков в армянских драмах
+              {getWorkerGroupLabel(workerGroup)} · Ставка:{' '}
+              <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
+                {commissionSettings.defaultPercent}%
+              </span>{' '}
+              от оплаченных чеков (AMD)
             </p>
           </div>
           <button
@@ -730,6 +942,11 @@ export function WorkerWorkspace({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#475569]">
+                      {lead.productType && (
+                        <span className="text-[#0F172A] font-medium">
+                          Запрос: {getProductTypeLabel(lead.productType)}
+                        </span>
+                      )}
                       {lead.clientPhone && <span>Телефон: {lead.clientPhone}</span>}
                       {lead.clientEmail && <span>Почта: {lead.clientEmail}</span>}
                       {lead.contactPreference && (
@@ -771,7 +988,21 @@ export function WorkerWorkspace({
           </div>
         )}
 
-        {/* Tab 3: Chat */}
+        {/* Tab 3: Training (2 videos strictly for this worker's group) */}
+        {activeTab === 'training' && (
+          <TrainingSection
+            workerGroup={workerGroup}
+            training={training}
+            loading={loadingTraining}
+          />
+        )}
+
+        {/* Tab 4: Information / Copyable Templates */}
+        {activeTab === 'templates' && (
+          <TemplatesSection templates={templates} loading={loadingTemplates} />
+        )}
+
+        {/* Tab 5: Chat */}
         {activeTab === 'chat' && (
           <ChatPanel
             role="worker"
@@ -782,7 +1013,7 @@ export function WorkerWorkspace({
         )}
       </main>
 
-      {/* Modal: Send Lead to Admin (all fields optional) */}
+      {/* Modal: Send Lead to Admin */}
       {leadModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#0F172A]/40 flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-white border border-[#E2E8F0] rounded-xl overflow-hidden shadow-lg">
@@ -792,7 +1023,7 @@ export function WorkerWorkspace({
                   Отправка заявки администратору
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Все поля ниже необязательные — заполните только то, что известно
+                  Укажите способ связи с покупателем (обязательно) и детали заказа
                 </p>
               </div>
               <button
@@ -805,7 +1036,41 @@ export function WorkerWorkspace({
               </button>
             </div>
 
-            <form onSubmit={handleSubmitLead} className="p-5 space-y-3.5 max-h-[80vh] overflow-y-auto">
+            <form
+              onSubmit={handleSubmitLead}
+              className="p-5 space-y-3.5 max-h-[80vh] overflow-y-auto"
+            >
+              {/* Product Selection */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[#475569]">
+                  Что желает приобрести клиент
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {LEAD_PRODUCT_OPTIONS.map((option) => {
+                    const selected = leadDraft.productType === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() =>
+                          setLeadDraft((d) => ({
+                            ...d,
+                            productType: selected ? '' : option.value,
+                          }))
+                        }
+                        className={`px-3 py-2 text-xs font-medium text-left rounded-lg border transition-colors ${
+                          selected
+                            ? 'bg-[#EFF6FF] border-[#1D4ED8] text-[#1D4ED8]'
+                            : 'bg-white border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#475569] mb-1">
@@ -873,17 +1138,19 @@ export function WorkerWorkspace({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#475569] mb-1">
-                  Как именно админ должен связаться с покупателем (необязательно)
+                <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                  Как именно админ должен связаться с покупателем *
                 </label>
                 <input
                   type="text"
+                  required
                   maxLength={FIELD_LIMITS.contactPreferenceMax}
                   value={leadDraft.contactPreference}
-                  onChange={(e) =>
-                    setLeadDraft((d) => ({ ...d, contactPreference: e.target.value }))
-                  }
-                  placeholder="Например: позвонить после 16:00 или написать в WhatsApp"
+                  onChange={(e) => {
+                    setLeadDraft((d) => ({ ...d, contactPreference: e.target.value }));
+                    if (leadError) setLeadError('');
+                  }}
+                  placeholder="Например: позвонить после 16:00 или написать в Telegram/WhatsApp"
                   className="w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#1D4ED8]"
                 />
               </div>
@@ -904,6 +1171,12 @@ export function WorkerWorkspace({
                 />
               </div>
 
+              {leadError && (
+                <p className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2">
+                  {leadError}
+                </p>
+              )}
+
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -914,7 +1187,7 @@ export function WorkerWorkspace({
                 </button>
                 <button
                   type="submit"
-                  disabled={sendingLead}
+                  disabled={sendingLead || !leadDraft.contactPreference.trim()}
                   className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg transition-colors"
                 >
                   <Send className="w-4 h-4" />

@@ -2,7 +2,7 @@
   "entities": {
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Registered administrator account authorized to manage workers, leads, payments, and commission settings.",
+      "description": "Registered administrator account authorized to manage workers, leads, payments, training content, templates, and commission settings.",
       "type": "object",
       "properties": {
         "uid": {
@@ -51,7 +51,7 @@
     },
     "Worker": {
       "title": "Worker",
-      "description": "Call-center / outreach worker profile managed by the administrator.",
+      "description": "Call-center / outreach worker profile managed by the administrator, assigned to group_1 or group_2.",
       "type": "object",
       "properties": {
         "name": {
@@ -73,6 +73,10 @@
         "customPercent": {
           "type": "number"
         },
+        "workerGroup": {
+          "type": "string",
+          "enum": ["group_1", "group_2"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -86,7 +90,7 @@
     },
     "AccessGrant": {
       "title": "AccessGrant",
-      "description": "Hashed personal worker access code mapping to a worker profile.",
+      "description": "Hashed personal worker access code mapping to a worker profile and group.",
       "type": "object",
       "properties": {
         "workerId": {
@@ -103,6 +107,10 @@
         "active": {
           "type": "boolean"
         },
+        "workerGroup": {
+          "type": "string",
+          "enum": ["group_1", "group_2"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -116,7 +124,7 @@
     },
     "WorkerSession": {
       "title": "WorkerSession",
-      "description": "Authenticated user session bound to a verified personal worker code.",
+      "description": "Authenticated user session bound to a verified personal worker ID and group.",
       "type": "object",
       "properties": {
         "uid": {
@@ -135,6 +143,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "workerGroup": {
+          "type": "string",
+          "enum": ["group_1", "group_2"]
         },
         "codeHash": {
           "type": "string",
@@ -200,7 +212,7 @@
     },
     "Lead": {
       "title": "Lead",
-      "description": "Agreed customer lead sent by a worker to the admin with optional contact details and admin payment status.",
+      "description": "Agreed customer lead sent by a worker to the admin with product type, required contact preference, and payment status.",
       "type": "object",
       "properties": {
         "workerId": {
@@ -241,6 +253,10 @@
         "clientQuestions": {
           "type": "string",
           "maxLength": 1000
+        },
+        "productType": {
+          "type": "string",
+          "enum": ["", "telegram_bot", "web_platform", "mobile_app", "game_2d"]
         },
         "adminStatus": {
           "type": "string",
@@ -324,6 +340,90 @@
         }
       },
       "required": ["workerId", "senderRole", "senderName", "text", "readByAdmin", "readByWorker", "createdAt"]
+    },
+    "TrainingGroup": {
+      "title": "TrainingGroup",
+      "description": "Two training videos assigned to a specific worker group (group_1 or group_2).",
+      "type": "object",
+      "properties": {
+        "groupTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "video1Title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "video1Url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "video1Description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "video2Title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "video2Url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "video2Description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "groupTitle",
+        "video1Title",
+        "video1Url",
+        "video1Description",
+        "video2Title",
+        "video2Url",
+        "video2Description",
+        "updatedAt"
+      ]
+    },
+    "TextTemplate": {
+      "title": "TextTemplate",
+      "description": "Copyable client outreach text template scoped to all workers or a specific group.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "audience": {
+          "type": "string",
+          "enum": ["all", "group_1", "group_2"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "category", "content", "audience", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -337,7 +437,7 @@
     },
     "/workers/{workerId}": {
       "schema": { "$ref": "#/entities/Worker" },
-      "description": "Worker profiles and access code hints (admin only)."
+      "description": "Worker profiles, access code hints, and group assignment (admin only)."
     },
     "/accessGrants/{codeHash}": {
       "schema": { "$ref": "#/entities/AccessGrant" },
@@ -345,7 +445,7 @@
     },
     "/workerSessions/{userId}": {
       "schema": { "$ref": "#/entities/WorkerSession" },
-      "description": "Signed-in user bindings to verified worker IDs."
+      "description": "Signed-in user bindings to verified worker IDs and groups."
     },
     "/calls/{callId}": {
       "schema": { "$ref": "#/entities/CallRecord" },
@@ -358,6 +458,14 @@
     "/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Real-time chat messages between admin and workers."
+    },
+    "/trainingGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/TrainingGroup" },
+      "description": "Two training videos configured per worker group (group_1 and group_2)."
+    },
+    "/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/TextTemplate" },
+      "description": "Copyable text templates for working with clients."
     }
   }
 }

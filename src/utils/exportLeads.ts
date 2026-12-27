@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { formatDateTime, type Lead, type LeadAdminStatus } from '../types';
+import { formatDateTime, getProductTypeLabel, type Lead, type LeadAdminStatus } from '../types';
 
 function translateStatus(status: LeadAdminStatus): string {
   switch (status) {
@@ -32,6 +32,7 @@ export function exportLeadsToCSV(leads: Lead[]): void {
     'Адрес',
     'Телефон клиента',
     'Email клиента',
+    'Что желает приобрести',
     'Как связаться',
     'Вопросы клиента',
     'Статус',
@@ -52,6 +53,7 @@ export function exportLeadsToCSV(leads: Lead[]): void {
     lead.address || '',
     lead.clientPhone || '',
     lead.clientEmail || '',
+    getProductTypeLabel(lead.productType),
     lead.contactPreference || '',
     lead.clientQuestions || '',
     translateStatus(lead.adminStatus),
@@ -63,6 +65,7 @@ export function exportLeadsToCSV(leads: Lead[]): void {
 
   const totalRow = [
     'ИТОГО (оплаченные)',
+    '',
     '',
     '',
     '',
@@ -105,6 +108,7 @@ export function exportLeadsToExcel(leads: Lead[]): void {
     'Адрес': lead.address || '',
     'Телефон клиента': lead.clientPhone || '',
     'Email клиента': lead.clientEmail || '',
+    'Что желает приобрести': getProductTypeLabel(lead.productType),
     'Как связаться': lead.contactPreference || '',
     'Вопросы клиента': lead.clientQuestions || '',
     'Статус': translateStatus(lead.adminStatus),
@@ -121,6 +125,7 @@ export function exportLeadsToExcel(leads: Lead[]): void {
     'Адрес': '',
     'Телефон клиента': '',
     'Email клиента': '',
+    'Что желает приобрести': '',
     'Как связаться': '',
     'Вопросы клиента': '',
     'Статус': `Оплачено: ${paidLeads.length}`,
@@ -138,6 +143,7 @@ export function exportLeadsToExcel(leads: Lead[]): void {
     { wch: 26 },
     { wch: 18 },
     { wch: 22 },
+    { wch: 24 },
     { wch: 24 },
     { wch: 32 },
     { wch: 24 },
