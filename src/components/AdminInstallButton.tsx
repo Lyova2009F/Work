@@ -34,7 +34,7 @@ export function InstallAppButton({ variant = 'sidebar' }: InstallAppButtonProps)
           className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE]"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden sm:inline">Установить</span>
+          <span>Установить</span>
         </button>
       ) : (
         <button

@@ -37,7 +37,6 @@ import {
   getProductRatePercent,
   getProductsForGroup,
   getProductTypeLabel,
-  getWorkerGroupLabel,
   normalizeWorkerGroup,
   resolveProducts,
   type CallRecord,
@@ -652,18 +651,6 @@ export function WorkerWorkspace({
               </button>
             ))}
           </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <InstallAppButton variant="header" />
-            <button
-              type="button"
-              onClick={() => onSwitchCode()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Сменить код
-            </button>
-          </div>
         </div>
 
         {/* Dedicated mobile navigation row so nothing overlaps on phones */}
@@ -745,18 +732,22 @@ export function WorkerWorkspace({
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* Worker Identity & Balance KPI Strip */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#0F172A]">
               Сотрудник: {workerName}
             </h1>
-            <p className="text-sm text-[#475569] mt-0.5">
-              {getWorkerGroupLabel(workerGroup)} · Ставка зависит от продукта (базовая:{' '}
-              <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
-                {commissionSettings.defaultPercent}%
-              </span>
-              )
-            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <InstallAppButton variant="header" />
+              <button
+                type="button"
+                onClick={() => onSwitchCode()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#CBD5E1] rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Сменить код
+              </button>
+            </div>
           </div>
           <button
             type="button"
