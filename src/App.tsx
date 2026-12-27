@@ -5,6 +5,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AuthGate, type ActiveSessionState } from './components/AuthGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorkerWorkspace } from './components/WorkerWorkspace';
+import './hooks/usePWAInstall';
 import { normalizeWorkerGroup } from './types';
 
 export default function App() {

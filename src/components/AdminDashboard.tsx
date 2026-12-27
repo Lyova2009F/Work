@@ -66,6 +66,7 @@ import {
   type WorkerGroup,
 } from '../types';
 import { exportLeadsToCSV, exportLeadsToExcel } from '../utils/exportLeads';
+import { AdminInstallButton } from './AdminInstallButton';
 import { AdminNotificationsBell } from './AdminNotificationsBell';
 import { AdminProductsManager } from './AdminProductsManager';
 import { AdminTrainingManager } from './AdminTrainingManager';
@@ -832,6 +833,7 @@ export function AdminDashboard({ onSwitchCode }: AdminDashboardProps) {
               </button>
             );
           })}
+          <AdminInstallButton />
         </nav>
 
         <div className="hidden lg:block mt-auto p-4 border-t border-[#E2E8F0]">

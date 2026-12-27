@@ -215,6 +215,37 @@ export const DEFAULT_FLASHBAK_TEMPLATES: DefaultTemplateSeed[] = [
   },
 ];
 
+const CODE_PREFIX_ORDER: Record<string, number> = {
+  А: 1,
+  Б: 2,
+  В: 3,
+};
+
+export function getDefaultTemplateDocId(code: string): string {
+  const slug = code
+    .replace('А', 'a')
+    .replace('Б', 'b')
+    .replace('В', 'v')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  return `flashbak-${slug}`;
+}
+
+export function sortTemplatesByCode(items: TextTemplate[]): TextTemplate[] {
+  const parseRank = (title: string): [number, number] => {
+    const match = title.trim().match(/^([АБВ])(\d+)/);
+    if (!match) return [99, 999];
+    return [CODE_PREFIX_ORDER[match[1]] ?? 99, Number(match[2]) || 999];
+  };
+  return [...items].sort((a, b) => {
+    const [ap, an] = parseRank(a.title);
+    const [bp, bn] = parseRank(b.title);
+    if (ap !== bp) return ap - bp;
+    if (an !== bn) return an - bn;
+    return (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0);
+  });
+}
+
 export function getTemplatesForGroup(
   remoteTemplates: TextTemplate[],
   workerGroup: WorkerGroup
@@ -223,15 +254,16 @@ export function getTemplatesForGroup(
     (item) => item.audience === 'all' || item.audience === workerGroup
   );
   if (allowedRemote.length > 0) {
-    return allowedRemote;
+    return sortTemplatesByCode(allowedRemote);
   }
-  return DEFAULT_FLASHBAK_TEMPLATES.filter(
+  const defaults = DEFAULT_FLASHBAK_TEMPLATES.filter(
     (item) => item.audience === 'all' || item.audience === workerGroup
   ).map((item) => ({
-    id: `default-${item.code}`,
+    id: getDefaultTemplateDocId(item.code),
     title: item.title,
     category: item.category,
     content: item.content,
     audience: item.audience,
   }));
+  return sortTemplatesByCode(defaults);
 }

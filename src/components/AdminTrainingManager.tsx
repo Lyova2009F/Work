@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   addDoc,
   collection,
@@ -24,7 +24,11 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { DEFAULT_FLASHBAK_TEMPLATES } from '../data/defaultTemplates';
+import {
+  DEFAULT_FLASHBAK_TEMPLATES,
+  getDefaultTemplateDocId,
+  sortTemplatesByCode,
+} from '../data/defaultTemplates';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   clampText,
@@ -74,6 +78,7 @@ export function AdminTrainingManager({ onToast }: AdminTrainingManagerProps) {
   const [newContent, setNewContent] = useState('');
   const [addingTemplate, setAddingTemplate] = useState(false);
   const [seedingTemplates, setSeedingTemplates] = useState(false);
+  const autoSeedAttemptedRef = useRef(false);
 
   const [editingTemplate, setEditingTemplate] = useState<TextTemplate | null>(null);
   const [editForm, setEditForm] = useState({
@@ -131,11 +136,38 @@ export function AdminTrainingManager({ onToast }: AdminTrainingManagerProps) {
           id: d.id,
           ...(d.data() as Omit<TextTemplate, 'id'>),
         }));
-        list.sort(
-          (a, b) =>
-            (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0)
-        );
-        setTemplates(list);
+        const sorted = sortTemplatesByCode(list);
+        setTemplates(sorted);
+
+        // Automatically configure all 24 FLASHBAK templates once if Firestore is empty:
+        // A1-A8 -> group_1, B1-B8 -> group_2, V1-V8 -> all (both groups)
+        if (
+          sorted.length === 0 &&
+          !autoSeedAttemptedRef.current &&
+          window.localStorage.getItem('flashbak_templates_autoseeded_v1') !== '1'
+        ) {
+          autoSeedAttemptedRef.current = true;
+          void (async () => {
+            try {
+              await Promise.all(
+                DEFAULT_FLASHBAK_TEMPLATES.map((item) =>
+                  setDoc(doc(db, 'templates', getDefaultTemplateDocId(item.code)), {
+                    title: item.title,
+                    category: item.category,
+                    content: item.content,
+                    audience: item.audience,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  })
+                )
+              );
+              window.localStorage.setItem('flashbak_templates_autoseeded_v1', '1');
+              onToast('Шаблоны А1–А8 (Гр. 1), Б1–Б8 (Гр. 2) и В1–В8 (общие) настроены автоматически');
+            } catch {
+              // Admin can still trigger seeding manually if network failed
+            }
+          })();
+        }
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'templates')
     );
@@ -246,10 +278,12 @@ export function AdminTrainingManager({ onToast }: AdminTrainingManagerProps) {
     setSeedingTemplates(true);
     try {
       const existingTitles = new Set(templates.map((t) => t.title.trim()));
+      const existingIds = new Set(templates.map((t) => t.id));
       let addedCount = 0;
       for (const item of DEFAULT_FLASHBAK_TEMPLATES) {
-        if (existingTitles.has(item.title.trim())) continue;
-        await addDoc(collection(db, 'templates'), {
+        const docId = getDefaultTemplateDocId(item.code);
+        if (existingIds.has(docId) || existingTitles.has(item.title.trim())) continue;
+        await setDoc(doc(db, 'templates', docId), {
           title: item.title,
           category: item.category,
           content: item.content,
@@ -259,6 +293,7 @@ export function AdminTrainingManager({ onToast }: AdminTrainingManagerProps) {
         });
         addedCount += 1;
       }
+      window.localStorage.setItem('flashbak_templates_autoseeded_v1', '1');
       onToast(
         addedCount > 0
           ? `Загружено шаблонов FLASHBAK: ${addedCount} шт.`

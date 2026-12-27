@@ -39,7 +39,7 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource {
         if (videoId && /^[a-zA-Z0-9_\-]{6,20}$/.test(videoId)) {
           return {
             kind: 'embed',
-            src: `https://www.youtube.com/embed/${videoId}?rel=0&autoplay=1`,
+            src: `https://www.youtube.com/embed/${videoId}?rel=0&autoplay=1&playsinline=1&fs=1`,
             originalUrl: trimmed,
             thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
           };
@@ -49,7 +49,7 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource {
       if (shortMatch) {
         return {
           kind: 'embed',
-          src: `https://www.youtube.com/embed/${shortMatch[2]}?rel=0&autoplay=1`,
+          src: `https://www.youtube.com/embed/${shortMatch[2]}?rel=0&autoplay=1&playsinline=1&fs=1`,
           originalUrl: trimmed,
           thumbnailUrl: `https://img.youtube.com/vi/${shortMatch[2]}/hqdefault.jpg`,
         };
@@ -61,7 +61,7 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource {
       if (videoId && /^[a-zA-Z0-9_\-]{6,20}$/.test(videoId)) {
         return {
           kind: 'embed',
-          src: `https://www.youtube.com/embed/${videoId}?rel=0&autoplay=1`,
+          src: `https://www.youtube.com/embed/${videoId}?rel=0&autoplay=1&playsinline=1&fs=1`,
           originalUrl: trimmed,
           thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
         };
