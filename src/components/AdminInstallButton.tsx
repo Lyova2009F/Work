@@ -2,7 +2,11 @@ import { useState } from 'react';
 import { Download, Share2, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
-export function AdminInstallButton() {
+interface InstallAppButtonProps {
+  variant?: 'sidebar' | 'header';
+}
+
+export function InstallAppButton({ variant = 'sidebar' }: InstallAppButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
@@ -21,17 +25,30 @@ export function AdminInstallButton() {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={handleClick}
-        title="Установить FLASHBAK CRM на устройство (только администратор)"
-        className="flex items-center justify-between gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 text-[#1D4ED8] bg-[#EFF6FF]/60 hover:bg-[#EFF6FF] border border-[#BFDBFE]"
-      >
-        <span className="flex items-center gap-2.5">
-          <Download className="w-4 h-4 shrink-0" />
-          Установить
-        </span>
-      </button>
+      {variant === 'header' ? (
+        <button
+          type="button"
+          onClick={handleClick}
+          aria-label="Установить приложение"
+          title="Установить FLASHBAK CRM на устройство"
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE]"
+        >
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden sm:inline">Установить</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={handleClick}
+          title="Установить FLASHBAK CRM на устройство"
+          className="flex items-center justify-between gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 text-[#1D4ED8] bg-[#EFF6FF]/60 hover:bg-[#EFF6FF] border border-[#BFDBFE]"
+        >
+          <span className="flex items-center gap-2.5">
+            <Download className="w-4 h-4 shrink-0" />
+            Установить
+          </span>
+        </button>
+      )}
 
       {showGuide && (
         <div
@@ -111,4 +128,8 @@ export function AdminInstallButton() {
       )}
     </>
   );
+}
+
+export function AdminInstallButton() {
+  return <InstallAppButton variant="sidebar" />;
 }

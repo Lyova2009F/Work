@@ -52,6 +52,7 @@ import {
   type TrainingGroupDoc,
   type WorkerGroup,
 } from '../types';
+import { InstallAppButton } from './AdminInstallButton';
 import { BrandMark } from './BrandMark';
 import { ChatPanel } from './ChatPanel';
 import { TemplatesSection } from './TemplatesSection';
@@ -652,14 +653,17 @@ export function WorkerWorkspace({
             ))}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => onSwitchCode()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Сменить код
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <InstallAppButton variant="header" />
+            <button
+              type="button"
+              onClick={() => onSwitchCode()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Сменить код
+            </button>
+          </div>
         </div>
 
         {/* Dedicated mobile navigation row so nothing overlaps on phones */}
